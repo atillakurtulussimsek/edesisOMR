@@ -27,6 +27,10 @@ edesisomr read samples/X.pdf -o out/ --format csv,json,xlsx --workers 4
 edesisomr read samples/X.pdf -o out/ --pages 1-5 --debug        # uyarılı sayfalar için PNG
 edesisomr read samples/X.pdf -o out/ --pages 1-5 --debug-all    # tüm sayfalar için PNG
 edesisomr read samples/X.pdf -o out/ --template templates/aa46cbce0ba7.json  # şablonu elle zorla (yoksa otomatik)
+edesisomr read samples/X.pdf -o out/ --templates-dir sablonlar/ --no-auto   # başka şablon klasörü, otomatik tespit kapalı
+
+# Otomatik form tanıma: şablon JSON'u + ızgara önizlemesi üret (kaydetmeden)
+edesisomr autodetect samples/X.pdf [--page 1-3] -o templates/auto/
 
 # Kalibrasyon: şablon ızgarasını sayfa üstüne çiz (+ blok yakın planları ve skorlar)
 edesisomr calibrate samples/X.pdf --page 1,3 --template templates/aa46cbce0ba7.json -o out/calibrate
@@ -67,12 +71,15 @@ Ortam değişkenleri:
 | `EDESISOMR_WEB_MAX_JOBS` | 2 | Aynı anda çalışan iş sayısı |
 | `EDESISOMR_WEB_MAX_PENDING` | 20 | Bekleyen+çalışan iş üst sınırı (aşılırsa 503) |
 | `EDESISOMR_WEB_WORKERS` | CPU/2 | İş başına okuma süreci (`--workers` ile de verilir) |
+| `EDESISOMR_WEB_AUTO` | 1 | `0` ise şablonu olmayan formda otomatik tespit yapılmaz |
 
 API: `POST /api/jobs?ad=x.pdf` (gövde ham PDF) → `202 {id}`;
 `GET /api/jobs/<id>` durum; `GET /api/jobs/<id>/indir/{txt,csv,xlsx}`; `DELETE /api/jobs/<id>`.
 Durumdaki `dosyalar.txt_listesi` her TXT'nin adını ve indirme yolunu verir; karışık PDF'te yol
 `/api/jobs/<id>/indir/txt/<sablon>` olur ve `indir/txt` 404 döner. `ozet.mesajlar` kullanıcı
-mesajları, `ozet.okunmayan_sayfa` okunmayan sayfa sayısıdır.
+mesajları, `ozet.okunmayan_sayfa` okunmayan sayfa sayısıdır. `otomatik` bu işte yeni üretilen
+otomatik şablonların listesidir (`id, blok, soru, dersler, guven, uyarilar, onizleme`);
+önizleme PNG'si `GET /api/jobs/<id>/onizleme/<n>` ile iş klasöründen servis edilir.
 
 Güvenlik notu:
 - Varsayılan host `127.0.0.1`. Dış arayüze açacaksanız mutlaka `EDESISOMR_WEB_PASSWORD` tanımlayın
@@ -137,6 +144,99 @@ TXT'de her şablonun satır uzunluğu farklı olduğundan karar şudur (en basit
 Gerekçe: farklı uzunlukta satırları tek dosyada karıştırmak sabit genişlik sözleşmesini bozar;
 tek dosyada en uzun satıra dolgu yapmak ise alıcı sistemin konum tabanlı okumasını yanıltır.
 
+## Otomatik form tanıma
+
+Yeni bir sınav formu geldiğinde şablon yazmadan okunur (#9).
+
+**Akış**
+
+1. QR okunur. `templates/<qr>.json` (elle yazılmış) varsa o kullanılır. **Elle yazılmış şablon her zaman önceliklidir.**
+2. Yoksa `templates/auto/<qr>.json` (daha önce otomatik üretilmiş) aranır.
+3. O da yoksa PDF'in o QR'lı ilk 3 sayfasında otomatik tespit çalışır (PDF başına bir kez).
+   Sonuç tutarlı ve güven ≥ 0.5 ise şablon `templates/auto/<qr>.json` olarak kaydedilir ve
+   tüm sayfalar bununla okunur. Sonraki yüklemelerde kayıtlı şablon kullanılır.
+4. Tutarsız veya düşük güven: sayfalar okunmaz, uyarı `otomatik tespit basarisiz: <neden>`.
+5. QR hiç yoksa ve sayfa hiçbir şablona uymuyorsa da tespit çalışır; kimlik yerleşimin
+   parmak izidir (`auto-<10 hane>`: blok türü, satır×sütun, kaba konum).
+
+Otomatik klasör `EDESISOMR_AUTO_TEMPLATES_DIR` ile değiştirilebilir. `--no-auto` (CLI) veya
+`EDESISOMR_WEB_AUTO=0` (web) ile kapatılır. Web'de yeni form tanınınca sonuç ekranında bilgi kutusu
+("Yeni form tanındı: X blok, Y soru …") ve tespit edilen ızgaranın çizildiği ilk sayfa önizlemesi çıkar.
+Onaylanmamış otomatik şablonla okunan sonraki işlerde de hatırlatma mesajı görünür.
+
+**Nasıl çalışır** (`edesisomr/autodetect.py`, I/O yok)
+
+1. Siyah dolu kareler: eşik (koyu mürekkep ile kâğıt arasının ortası), kontur, kare oranı, doluluk,
+   içi dolu mu (QR bulucu desenleri halkadır, elenir), QR kutusu dışı, baskın boyut ±%15.
+   Merkezler okuma adımının (`register.find_square_candidates`) merkezlerine oturtulur.
+2. Kareler 4'lü dikdörtgenlere gruplanır: sağda aynı hizada (tr), altta aynı hizada (bl) ve
+   tr+bl−tl tahmininde (br) kare olmalı, içinde başka kare olmamalı. Sayfa dönmesi önce kestirilir.
+3. Her aday perspektifle düzeltilir (6 px/mm). Baloncuklar halka eşleme süzgeciyle bulunur
+   (halka +, dışı −; boş halka da dolu disk de yanıt verir; yarıçap 1.0–2.8 mm arasında aranır).
+   Zayıf yanıt ve kesik halka (elle yazı, kutu) elenir. x ve y merkezleri kümelenir, eşit aralıklı
+   kafes oturtulur, uçlardaki zayıf satır/sütunlar (elle yazma satırı, soru numaraları) atılır,
+   tüm baloncuklarla doğrusal fit yapılır. Kapsama < %60 veya artık > 0.45 mm ise aday elenir
+   (ör. iki blok arasındaki QR'lı boşluk). Çakışan adaylardan küçük alanlı olan seçilir.
+4. Tür: 10 satır → `digits`, 4–5 sütun → `choices`; ikisi birden (10×5) ise kenar boşluğuna bakılır
+   (digits: üstte elle yazma satırı, choices: solda numara). 11–12 satırlı hane bloğunda üstteki
+   fazla satır elle yazma satırıdır, atılır.
+5. Adlar: başlık OCR'ı (varsa) bilinen adlara benzetilir (`TC Kimlik No`, `Öğrenci No`, ders adları).
+   Aynı başlıklı ardışık bloklar aynı derstir (`fen_bilimleri_1`, `fen_bilimleri_2`). OCR yoksa
+   `ders_1`, `ders_2`…; hane blokları soldaki `tc`, sağdaki `ogrenci_no`. 11 sütunlu ve başlığı
+   belirsiz hane bloklarında okunan değerler TC kontrol algoritmasıyla denenir; gerekirse adlar
+   yer değiştirir (uyarı yazılır).
+6. Soru numaraları basılı numaralardan değil sıradan türetilir: okuma sırası (üst kenarı ≤ 10 mm
+   yakın bloklar aynı satır; satırlar yukarıdan aşağı, satır içinde soldan sağa), tüm dersler
+   boyunca 1'den N'e. `subjects` alanı ders aralıklarını verir.
+7. Çok sayfa: sayfaların çoğunluğunun blok imzası (tür, satır, sütun) alınır, uymayan sayfa atılır;
+   köşe ve ızgara değerlerinin medyanı kullanılır. 3 sayfada en az 2 sayfa uyumlu olmalıdır.
+8. Çıktı mevcut şema ile uyumludur; ek alanlar: `status: "auto"`, `confidence`, `warnings`,
+   `subjects`, `question_count`, blok başına `title` ve `auto` (güven, kapsama, artık, OCR metni).
+   `txt_format`: Öğrenci No + TC + tüm cevaplar sırayla.
+
+**OCR (opsiyonel, yalnız başlık için)**: önce sistemde `tesseract` (`tur` dili) aranır; yoksa
+`rapidocr_onnxruntime` (tanıma modeli ~15 MB, torch yok). Hiçbiri yoksa adlar `ders_N` olur, okuma
+etkilenmez. rapidocr `opencv-python` (GUI) çektiği için bağımlılıksız kurulur:
+
+```bash
+uv pip install --python .venv/bin/python -e ".[ocr]"
+uv pip install --python .venv/bin/python --no-deps rapidocr_onnxruntime==1.4.4
+```
+
+`EDESISOMR_OCR=none|tesseract|rapidocr` ile seçim zorlanır.
+
+**Otomatik şablonu düzeltip kalıcı yapma**
+
+1. Web önizlemesine veya `edesisomr autodetect X.pdf -o out/x.json` ile üretilen PNG'ye bakın;
+   kırmızı halkalar baloncukların ortasında olmalı.
+2. `edesisomr calibrate X.pdf --page 1,2 --template templates/auto/<id>.json` ile yakın planları kontrol edin.
+3. Gerekirse JSON'da `name`, blok `name` (ör. `ders_1` → `matematik`), `question_start`, `txt_format` düzeltin.
+   `tc` ve `ogrenci_no` adları özel anlam taşır.
+4. `status` alanını silip dosyayı `templates/<id>.json` olarak taşıyın. Artık elle yazılmış şablon
+   gibi önceliklidir; `templates/auto/` içindeki kopyayı silebilirsiniz.
+
+**Varsayımlar ve sınırlar**
+
+- Sayfa A4 genişliğinde (210 mm) varsayılır; ölçek sayfa genişliğinden çıkar.
+- Her blok 4 köşesinde aynı boyutta siyah dolu kare taşır; kareler blok dışındaki işaretlerle
+  karışmaz. İç içe blok yoktur. Köşesi eksik (silik/yırtık) blok bulunamaz.
+- Izgara eşit aralıklıdır (satır ve sütun). Ortadan eksik satır/sütun olabilir ama kapsama ≥ %60 olmalı.
+- Ders blokları 4 veya 5 seçeneklidir (A–D / A–E); hane blokları 10 satırdır (0–9).
+- 10 soruluk 5 seçenekli blok ile 5 haneli numara bloğu ayrımı kenar boşluğuna dayanır.
+- Başlıksız tek 11 sütunlu hane bloğu `tc` sayılır (TC algoritması tutmazsa `ogrenci_no`), uyarı yazılır.
+- 2'den fazla hane bloğu `hane_1`… adını alır, TXT'ye girmez.
+- Okuma sırası sezgiseldir; farklı yerleşimde soru sırası yanlış olabilir: önizlemeyi kontrol edin.
+- Otomatik şablon ızgarası elle ölçülenden en fazla ~0.15 mm farklıdır; sınırdaki silik işaretlerde
+  (ör. `n1−n2` ≈ 0.45) şüpheli/dolu kararı farklı çıkabilir.
+- Baloncuk yarıçapı halka merkez çizgisinden ölçülür (örneklerde 1.5 mm; elle şablonlarda 1.6 mm).
+
+**Doğrulama** (iki örnek, elle şablonlar boş bir şablon klasörüyle devre dışı bırakılarak):
+`SC45426121909570.pdf` (64 sayfa) ve `tarama_047336.pdf` (9 sayfa) TXT'leri elle şablonla
+üretilenle birebir aynı (`cmp`); uyarılar ve cevaplar da sayfa sayfa aynı. Izgara farkı en çok
+0.12 mm (0.7 px). Tespit 1–3° dönme, kayma, kontrast %35–50, gürültü (σ 12–25), bulanıklıkta aynı
+blokları buluyor. Süre: tespit ~0.5 sn/sayfa (3 sayfa ≈ 2 sn, OCR dahil); 64 sayfa toplam 6 sn
+(4 işçi; elle şablonla 3.3 sn).
+
 ## Mimari
 
 ```
@@ -145,6 +245,8 @@ edesisomr/
   qr.py         QR okuma (OpenCV QRCodeDetector)
   template.py   şablon JSON veri modeli
   register.py   köşe kare tespiti, sayfa geneli + blok hizalama    [algoritma]
+  autodetect.py şablonsuz blok + ızgara tespiti, şablon üretimi    [algoritma]
+  ocr.py        opsiyonel başlık OCR (tesseract / rapidocr)
   bubbles.py    baloncuk skoru + göreli eşikli karar                [algoritma]
   validate.py   TC Kimlik No kontrolü                               [algoritma]
   analyze.py    tek sayfa analizi (gri görüntü + şablon -> sonuç)   [algoritma]
@@ -153,7 +255,7 @@ edesisomr/
   debug.py      çizimler
   cli.py        komut satırı
   web/          FastAPI web arayüzü (app.py + static/)
-templates/      form şablonları (dosya adı = QR kimliği)
+templates/      form şablonları (dosya adı = QR kimliği); auto/ otomatik üretilenler
 tests/          birim testleri + fixtures/
 ```
 
@@ -164,15 +266,17 @@ ileride Go/gocv'ye taşımak veya başka bir okuyucunun çıktısıyla birleşti
 
 1. Sayfa 150 dpi gri render edilir.
 2. Şablon her sayfa için otomatik seçilir (sıra; yedek yollar sayfaya uyarı yazar):
-   1. QR okunur, `templates/<qr>.json` yüklenir.
-   2. **QR okundu ama şablonu tanımsızsa sayfa okunmaz** (başka şablonla tahmin yapılmaz):
+   1. QR okunur, `templates/<qr>.json` (yoksa `templates/auto/<qr>.json`) yüklenir.
+   2. **QR okundu ama şablonu tanımsızsa başka şablonla tahmin yapılmaz**: otomatik tespit
+      çalışır (bkz. "Otomatik form tanıma"). Başarısızsa veya `--no-auto` ise sayfa okunmaz,
       uyarı `sablon bulunamadi (qr: <qr>); sayfa okunmadi`. QR kimliği kesin bilgidir; farklı
       formu benzer bir şablonla okumak sessizce yanlış sonuç üretir.
    3. QR okunamadıysa: aynı PDF'te QR'ı okunan sayfaların en sık şablonu (`qr:okunamadi→cogunluk`),
       yoksa `templates/` altındaki tüm şablonlar denenir, en iyi oturan seçilir (`qr:okunamadi→kose_eslesme`).
       Her iki yolda da şablon ancak **köşelerinin en az %90'ı bulunursa ve her blokta en az 3 köşe
       varsa** kabul edilir (`pipeline.MIN_FIT`, `MIN_BLOCK_CORNERS`). Tek şablon olsa bile bu kontrol yapılır.
-   4. Hiçbiri olmazsa sayfa `sablon bulunamadi (qr: okunamadi); sayfa okunmadi` uyarısıyla
+   4. Hiçbiri olmazsa otomatik tespit (yerleşim parmak izi kimliğiyle; `qr:okunamadi→otomatik`),
+      o da olmazsa sayfa `sablon bulunamadi (qr: okunamadi); sayfa okunmadi` uyarısıyla
       işaretlenir (JSON'da `okundu: false`), diğer sayfalar sürer.
 
    `--template` verilirse tüm sayfalarda o şablon zorlanır.
