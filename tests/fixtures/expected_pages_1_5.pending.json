@@ -1,0 +1,56 @@
+{
+ "durum": "onay_bekliyor",
+ "aciklama": "Ornek PDF (SC45426121909570.pdf) ilk 5 sayfanin okunan degerleri. Kullanici gorsel kontrolle onaylayinca .pending kaldirilip regresyon testi olarak kullanilacak. cevaplar: 53 karakter, '-' bos, '*' coklu, '?' supheli.",
+ "kaynak": "samples/SC45426121909570.pdf",
+ "dpi": 150,
+ "sablon": "aa46cbce0ba7",
+ "sayfalar": [
+  {
+   "sayfa": 1,
+   "qr": "aa46cbce0ba7",
+   "tc": "15554517508",
+   "tc_gecerli": true,
+   "ogrenci_no": "744",
+   "cevaplar": "CBAECADDCBBDAEDBEAECBAEEDCAECBEDECBCDDCDCEDCABDDEEEEC",
+   "uyarilar": []
+  },
+  {
+   "sayfa": 2,
+   "qr": "aa46cbce0ba7",
+   "tc": "43225515232",
+   "tc_gecerli": true,
+   "ogrenci_no": "334",
+   "cevaplar": "CBEEDAADCBBCAEDBEAECBAEEDEAECB-DDCBBEDEDCECCAEDDEEEEC",
+   "uyarilar": []
+  },
+  {
+   "sayfa": 3,
+   "qr": "aa46cbce0ba7",
+   "tc": "17309661238",
+   "tc_gecerli": true,
+   "ogrenci_no": "00000000629",
+   "cevaplar": "CBEEDADDEBBDAEDBEAECDAEEBEDECBEDECBBDDCDCECCAEDDEEEEE",
+   "uyarilar": []
+  },
+  {
+   "sayfa": 4,
+   "qr": "aa46cbce0ba7",
+   "tc": "56440356556",
+   "tc_gecerli": false,
+   "ogrenci_no": "00000000939",
+   "cevaplar": "-----------------------------------------------------",
+   "uyarilar": [
+    "tc:gecersiz"
+   ]
+  },
+  {
+   "sayfa": 5,
+   "qr": "aa46cbce0ba7",
+   "tc": "11405847886",
+   "tc_gecerli": true,
+   "ogrenci_no": "00000000838",
+   "cevaplar": "CBEEDADDCCBDAEDBEAECBAEDDEAECEEDECBBACEDCECCAEDDEEEEC",
+   "uyarilar": []
+  }
+ ]
+}
