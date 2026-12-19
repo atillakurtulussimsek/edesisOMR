@@ -8,6 +8,18 @@
   "corner_square_mm": 4.0,
   "canonical_px_per_mm": 6.0,
   "notes": "Koordinatlar SC45426121909570.pdf (64 sayfa, 150 dpi) uzerinden olculdu. search_regions: kose kare merkezi icin normalize sayfa kutusu [x0,y0,x1,y1]. grid: kose kare merkezlerine gore normalize baloncuk merkezleri (0=sol/ust kose merkezi, 1=sag/alt). Digits bloklarinda ustteki elle yazma satiri ve baslik grid disinda kalir (row_y ofseti).",
+  "txt_format": {
+    "encoding": "ascii",
+    "line_ending": "\r\n",
+    "blank": " ",
+    "multiple": "*",
+    "doubtful": "?",
+    "fields": [
+      {"field": "ogrenci_no", "width": 11},
+      {"field": "tc", "width": 11},
+      {"field": "cevaplar", "first": 1, "last": 53}
+    ]
+  },
   "blocks": [
     {
       "name": "tc",

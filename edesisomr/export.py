@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import warnings
 from pathlib import Path
 
 CHOICE_FLAGS = {"*": "coklu", "?": "supheli"}
@@ -79,7 +80,99 @@ def write_xlsx(records: list[dict], path: Path) -> Path:
     return path
 
 
-def write_outputs(records: list[dict], out_dir: Path, formats: list[str], stem: str = "sonuc") -> list[Path]:
+DEFAULT_TXT_FORMAT = {
+    "encoding": "ascii",
+    "line_ending": "\r\n",
+    "blank": " ",
+    "multiple": "*",
+    "doubtful": "?",
+    "fields": [
+        {"field": "ogrenci_no", "width": 11},
+        {"field": "tc", "width": 11},
+        {"field": "cevaplar", "first": 1, "last": 53},
+    ],
+}
+
+_LINE_ENDINGS = {"\r\n": "\r\n", "\n": "\n", "crlf": "\r\n", "lf": "\n"}
+
+
+def default_txt_format(tpl=None) -> dict:
+    """Varsayılan TXT düzeni; şablon varsa alan genişlikleri şablondaki sütun sayısıdır."""
+    fmt = json.loads(json.dumps(DEFAULT_TXT_FORMAT))
+    if tpl is not None:
+        for b in tpl.blocks:
+            for f in fmt["fields"]:
+                if f["field"] == b.name:
+                    f["width"] = b.cols
+    return fmt
+
+
+def _fit(text: str, width: int, pad: str, align: str, what: str, page) -> str:
+    if len(text) > width:
+        warnings.warn(f"txt: sayfa {page}: {what} değeri {len(text)} karakter, genişlik {width}; kesildi", stacklevel=3)
+        return text[:width]
+    return text.rjust(width, pad) if align == "right" else text.ljust(width, pad)
+
+
+def txt_line(rec: dict, fmt: dict) -> str:
+    blank = fmt.get("blank", " ")
+    mark = {"": blank, "*": fmt.get("multiple", "*"), "?": fmt.get("doubtful", "?")}
+    page = rec.get("sayfa")
+    parts = []
+    for f in fmt["fields"]:
+        kind = f["field"]
+        pad = f.get("pad", blank)
+        if kind == "cevaplar":
+            w = int(f.get("width", 1))
+            ans = rec.get("cevaplar", {})
+            for q in range(int(f["first"]), int(f["last"]) + 1):
+                v = ans.get(str(q), "")
+                parts.append(_fit(mark.get(v, v), w, pad, f.get("align", "left"), f"s{q}", page))
+        elif kind == "sabit":
+            text = str(f["text"])
+            parts.append(_fit(text, int(f.get("width", len(text))), pad, f.get("align", "left"), "sabit", page))
+        elif kind == "sayfa":
+            parts.append(_fit(str(page), int(f["width"]), f.get("pad", "0"), f.get("align", "right"), "sayfa", page))
+        else:
+            groups = rec.get("bloklar", {}).get(kind)
+            if groups:  # hane konumları korunur (boş haneler gerçek yerinde kalır)
+                val = "".join(mark.get(g["deger"].strip(), g["deger"]) for g in groups)
+            else:
+                val = str(rec.get(kind, ""))
+            parts.append(_fit(val, int(f["width"]), pad, f.get("align", "left"), kind, page))
+    return "".join(parts)
+
+
+def txt_line_width(fmt: dict) -> int:
+    n = 0
+    for f in fmt["fields"]:
+        if f["field"] == "cevaplar":
+            n += (int(f["last"]) - int(f["first"]) + 1) * int(f.get("width", 1))
+        elif f["field"] == "sabit":
+            n += int(f.get("width", len(str(f["text"]))))
+        else:
+            n += int(f["width"])
+    return n
+
+
+def write_txt(records: list[dict], path: Path, fmt: dict | None = None) -> Path:
+    """Sabit genişlikli TXT: sayfa başına bir satır, ayraç/başlık yok, sondaki boşluklar korunur."""
+    fmt = fmt or default_txt_format()
+    eol = _LINE_ENDINGS.get(fmt.get("line_ending", "\r\n"))
+    if eol is None:
+        raise ValueError(f"txt_format.line_ending geçersiz: {fmt['line_ending']!r}")
+    width = txt_line_width(fmt)
+    lines = [txt_line(r, fmt) for r in records]
+    for i, ln in enumerate(lines):
+        assert len(ln) == width, f"satır {i + 1}: uzunluk {len(ln)} != {width}"
+    data = "".join(ln + eol for ln in lines).encode(fmt.get("encoding", "ascii"), errors="replace")
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
+def write_outputs(records: list[dict], out_dir: Path, formats: list[str], stem: str = "sonuc",
+                  txt_format: dict | None = None) -> list[Path]:
     out = []
     for fmt in formats:
         p = Path(out_dir) / f"{stem}.{fmt}"
@@ -87,6 +180,8 @@ def write_outputs(records: list[dict], out_dir: Path, formats: list[str], stem: 
             out.append(write_csv(records, p))
         elif fmt == "json":
             out.append(write_json(records, p))
+        elif fmt == "txt":
+            out.append(write_txt(records, p, txt_format))
         elif fmt == "xlsx":
             out.append(write_xlsx(records, p))
         else:

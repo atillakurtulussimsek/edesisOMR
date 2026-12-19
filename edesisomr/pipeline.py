@@ -151,7 +151,19 @@ def read_pdf(pdf: str, out_dir: str = "out", formats: list[str] | None = None, d
     dbg = str(out / "debug") if (debug or debug_all) else None
     records = process_pages(pdf, idx, dpi, template_path, workers, dbg, debug_all)
     elapsed = time.perf_counter() - t0
-    written = write_outputs(records, out, formats, stem="sonuc")
+    txt_format = None
+    if "txt" in formats:
+        from .export import default_txt_format
+
+        tpl = None
+        for r in records:  # ilk şablonlu sayfanın şablonu TXT düzenini belirler
+            tpl = find_template(r["sablon"]) if r["sablon"] else None
+            if tpl is not None:
+                break
+        if tpl is None and template_path:
+            tpl = load_template(template_path)
+        txt_format = (tpl.txt_format if tpl and tpl.txt_format else None) or default_txt_format(tpl)
+    written = write_outputs(records, out, formats, stem="sonuc", txt_format=txt_format)
     n_warn = sum(1 for r in records if r["uyarilar"])
     print(f"{len(records)} sayfa {elapsed:.2f} sn ({workers} isci); uyarili sayfa: {n_warn}")
     for f in written:

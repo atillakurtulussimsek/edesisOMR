@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("read", help="PDF formlarını oku")
     r.add_argument("pdf")
     r.add_argument("-o", "--output", default="out")
-    r.add_argument("--format", default="csv,json", help="csv,json,xlsx")
+    r.add_argument("--format", default="csv,json", help="csv,json,xlsx,txt")
     r.add_argument("--dpi", type=int, default=150)
     r.add_argument("--debug", action="store_true", help="uyarılı sayfalar için debug PNG")
     r.add_argument("--debug-all", action="store_true", help="tüm sayfalar için debug PNG")

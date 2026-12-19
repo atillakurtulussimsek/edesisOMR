@@ -42,6 +42,7 @@ class Template:
     corner_square_mm: float
     canonical_px_per_mm: float
     blocks: list[Block] = field(default_factory=list)
+    txt_format: dict | None = None  # opsiyonel sabit genişlikli TXT düzeni
 
     def block(self, name: str) -> Block:
         for b in self.blocks:
@@ -81,6 +82,7 @@ def template_from_dict(d: dict) -> Template:
         corner_square_mm=float(d.get("corner_square_mm", 4.0)),
         canonical_px_per_mm=float(d.get("canonical_px_per_mm", 6.0)),
         blocks=blocks,
+        txt_format=d.get("txt_format"),
     )
 
 

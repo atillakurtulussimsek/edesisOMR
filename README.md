@@ -17,7 +17,7 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 ## Kullanım
 
 ```bash
-# Okuma (csv, json, xlsx)
+# Okuma (csv, json, xlsx, txt)
 edesisomr read samples/X.pdf -o out/ --format csv,json,xlsx --workers 4
 edesisomr read samples/X.pdf -o out/ --pages 1-5 --debug        # uyarılı sayfalar için PNG
 edesisomr read samples/X.pdf -o out/ --pages 1-5 --debug-all    # tüm sayfalar için PNG
@@ -31,6 +31,44 @@ edesisomr calibrate samples/X.pdf --page 1,3 --template templates/aa46cbce0ba7.j
 Cevap: `A`–`E`; boş `""`; çoklu `*`; şüpheli `?`. CSV UTF-8 BOM'ludur.
 JSON her grup için ham skor, normalize skor, durum ve köşe bilgisini içerir.
 
+## TXT formatı (`--format txt` → `sonuc.txt`)
+
+Sabit genişlik: sayfa başına bir satır, ayraç ve başlık yok, tüm satırlar aynı uzunlukta
+(varsayılan 75 karakter). ASCII, satır sonu CRLF, sondaki boşluklar kırpılmaz. Sayfa sırası korunur.
+
+| Konum (1 tabanlı) | Alan | Genişlik |
+|---|---|---|
+| 1–11 | Öğrenci No (baştaki sıfırlar korunur) | 11 |
+| 12–22 | TC Kimlik No | 11 |
+| 23–75 | Cevaplar s1…s53 (her soru 1 karakter) | 53 |
+
+Kodlama: boş = boşluk, çoklu = `*`, şüpheli = `?`. Öğrenci No ve TC haneleri formdaki
+yerinde kalır (boş hane boşluk olur, örn. `        744`).
+
+Format koda gömülü değildir. Şablon JSON'una `txt_format` bölümü eklenerek değiştirilir
+(bölüm yoksa yukarıdaki varsayılan kullanılır):
+
+```json
+"txt_format": {
+  "encoding": "ascii", "line_ending": "\r\n",
+  "blank": " ", "multiple": "*", "doubtful": "?",
+  "fields": [
+    {"field": "sabit", "text": "FEN"},
+    {"field": "sayfa", "width": 4},
+    {"field": "ogrenci_no", "width": 11},
+    {"field": "tc", "width": 11},
+    {"field": "cevaplar", "first": 1, "last": 53}
+  ]
+}
+```
+
+- Alanlar yazıldığı sırayla dizilir. Türler: `ogrenci_no`, `tc`, `cevaplar` (`first`/`last`, soru başına `width`, varsayılan 1),
+  `sabit` (`text`), `sayfa` (sayfa no, varsayılan sıfır dolgulu, sağa yaslı).
+- Her alanda isteğe bağlı `pad` (dolgu karakteri) ve `align` (`left`/`right`).
+- `line_ending`: `"\r\n"` (varsayılan) veya `"\n"`.
+- Değer genişliğe sığmazsa hata verilmez; uyarı yazılır ve değer kesilir.
+- Satır uzunluğu alanların toplamıdır; yazmadan önce tüm satırların eşit olduğu doğrulanır.
+
 ## Mimari
 
 ```
@@ -43,7 +81,7 @@ edesisomr/
   validate.py   TC Kimlik No kontrolü                               [algoritma]
   analyze.py    tek sayfa analizi (gri görüntü + şablon -> sonuç)   [algoritma]
   pipeline.py   PDF akışı, çoklu süreç, debug PNG                   [I/O]
-  export.py     CSV / JSON / XLSX                                   [I/O]
+  export.py     CSV / JSON / XLSX / TXT                                  [I/O]
   debug.py      çizimler
   cli.py        komut satırı
 templates/      form şablonları (dosya adı = QR kimliği)
