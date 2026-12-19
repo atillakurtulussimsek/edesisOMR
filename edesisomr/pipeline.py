@@ -6,6 +6,8 @@ import os
 import sys
 import time
 from multiprocessing import get_context
+from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -13,26 +15,45 @@ import cv2
 from .analyze import PageResult, analyze_page
 from .debug import draw_block_closeup, draw_page, resize_width
 from .qr import read_qr
-from .register import warp_block
+from .register import template_fit, warp_block
 from .render import page_count, render_page
-from .template import Template, find_template, load_template
+from .template import DEFAULT_TEMPLATES_DIR, Template, find_template, load_template
 
 DEBUG_WIDTH = 1400
 
 
-def _pick_template(qr: str | None, fallback: Template | None, warnings: list[str]) -> Template | None:
-    if qr:
-        t = find_template(qr)
-        if t is not None:
-            if fallback is not None and fallback.id != t.id:
-                warnings.append(f"qr sablonu ({t.id}) --template ({fallback.id}) ile farkli; qr kullanildi")
-            return t
-        warnings.append(f"qr okundu ama sablon yok: {qr!r}")
-    else:
-        warnings.append("qr okunamadi")
-    if fallback is not None:
-        warnings.append(f"--template kullanildi: {fallback.id}")
-    return fallback
+MIN_FIT = 0.5  # köşe eşleşmesiyle şablon seçmek için bulunan/toplam köşe alt sınırı
+
+
+@lru_cache(maxsize=32)
+def _tpl(template_id: str, templates_dir: str | None) -> Template | None:
+    return find_template(template_id, templates_dir)
+
+
+def _template_ids(templates_dir: str | None) -> list[str]:
+    d = Path(templates_dir or DEFAULT_TEMPLATES_DIR)
+    return sorted(p.stem for p in d.glob("*.json"))
+
+
+def _qr_problem(qr: str | None) -> str:
+    return f"qr:tanimsiz({qr})" if qr else "qr:okunamadi"
+
+
+def _best_fit(gray, templates_dir: str | None) -> Template | None:
+    """Her şablon için köşe karelerini dener; en iyi oturanı döndürür (yoksa None)."""
+    best, best_key = None, None
+    ids = _template_ids(templates_dir)
+    for tid in ids:
+        t = _tpl(tid, templates_dir)
+        if t is None:
+            continue
+        found, total, err = template_fit(gray, t)
+        if len(ids) > 1 and (total == 0 or found < MIN_FIT * total):
+            continue
+        key = (found, -err)
+        if best_key is None or key > best_key:
+            best, best_key = t, key
+    return best
 
 
 def page_record(page_no: int, file_name: str, qr: str | None, tpl: Template | None,
@@ -100,20 +121,16 @@ def _write_debug(gray, tpl: Template, res: PageResult, rec: dict, debug_dir: Pat
 _W: dict = {}
 
 
-def _init_worker(pdf: str, dpi: int, fallback_path: str | None, debug_dir: str | None,
-                 debug_all: bool) -> None:
+def _init_worker(pdf: str, dpi: int, forced_path: str | None, debug_dir: str | None,
+                 debug_all: bool, templates_dir: str | None = None) -> None:
     cv2.setNumThreads(1)
     _W.update(pdf=pdf, dpi=dpi, debug_dir=Path(debug_dir) if debug_dir else None,
-              debug_all=debug_all,
-              fallback=load_template(fallback_path) if fallback_path else None)
+              debug_all=debug_all, templates_dir=templates_dir,
+              forced=load_template(forced_path) if forced_path else None)
 
 
-def _process(index: int) -> dict:
-    t0 = time.perf_counter()
-    gray = render_page(_W["pdf"], index, _W["dpi"])
-    warnings: list[str] = []
-    qr = read_qr(gray)
-    tpl = _pick_template(qr, _W["fallback"], warnings)
+def _finish(gray, index: int, qr: str | None, tpl: Template | None, warnings: list[str],
+            t0: float) -> dict:
     name = os.path.basename(_W["pdf"])
     if tpl is None:
         warnings.append("sablon bulunamadi; sayfa okunmadi")
@@ -126,38 +143,102 @@ def _process(index: int) -> dict:
     return rec
 
 
+def _pass1(index: int) -> dict:
+    """1. geçiş: QR'dan şablon bulunan sayfa tam işlenir; olmayan 'bekleyen' döner."""
+    t0 = time.perf_counter()
+    gray = render_page(_W["pdf"], index, _W["dpi"])
+    qr = read_qr(gray)
+    forced: Template | None = _W["forced"]
+    if forced is not None:  # --template: elle zorlama
+        warnings = []
+        qt = _tpl(qr, _W["templates_dir"]) if qr else None
+        if qt is not None and qt.id != forced.id:
+            warnings.append(f"qr sablonu ({qt.id}) --template ({forced.id}) ile farkli; --template kullanildi")
+        return _finish(gray, index, qr, forced, warnings, t0)
+    tpl = _tpl(qr, _W["templates_dir"]) if qr else None
+    if tpl is None:
+        return {"_bekle": True, "index": index, "qr": qr}
+    return _finish(gray, index, qr, tpl, [], t0)
+
+
+def _pass2(job: tuple[int, str | None, str | None]) -> dict:
+    """2. geçiş: QR'dan şablon çıkmayan sayfa; çoğunluk, sonra köşe eşleşmesi."""
+    index, qr, majority = job
+    t0 = time.perf_counter()
+    gray = render_page(_W["pdf"], index, _W["dpi"])
+    warnings: list[str] = []
+    problem = _qr_problem(qr)
+    tpl = _tpl(majority, _W["templates_dir"]) if majority else None
+    if tpl is not None:
+        warnings.append(f"{problem}→cogunluk")
+    else:
+        tpl = _best_fit(gray, _W["templates_dir"])
+        if tpl is not None:
+            warnings.append(f"{problem}→kose_eslesme")
+    return _finish(gray, index, qr, tpl, warnings, t0)
+
+
 def process_pages(pdf: str, pages: list[int], dpi: int = 150, template_path: str | None = None,
                   workers: int = 1, debug_dir: str | None = None, debug_all: bool = False,
-                  progress=None) -> list[dict]:
-    """Sayfaları işler. progress(biten, toplam) verilirse her sayfadan sonra çağrılır."""
-    initargs = (pdf, dpi, template_path, debug_dir, debug_all)
+                  progress=None, templates_dir: str | None = None) -> list[dict]:
+    """Sayfaları işler. progress(biten, toplam) verilirse her sayfadan sonra çağrılır.
+
+    Şablon seçimi sayfa başına: QR -> aynı PDF'in çoğunluk şablonu -> köşe eşleşmesi.
+    template_path verilirse tüm sayfalarda o şablon kullanılır (elle zorlama).
+    """
+    initargs = (pdf, dpi, template_path, debug_dir, debug_all, templates_dir)
     total = len(pages)
+    done = 0
+
+    def tick() -> None:
+        nonlocal done
+        done += 1
+        if progress:
+            progress(done, total)
+
+    def run(pool, fn, items):
+        if pool is None:
+            for it in items:
+                yield fn(it)
+            return
+        chunk = 1 if progress else max(1, len(items) // (workers * 4))
+        yield from pool.imap(fn, items, chunksize=chunk)  # sıra korunur
+
+    def go(pool) -> list[dict]:
+        first = []
+        for rec in run(pool, _pass1, pages):
+            first.append(rec)
+            if not rec.get("_bekle"):
+                tick()
+        waiting = [r for r in first if r.get("_bekle")]
+        if not waiting:
+            return first
+        majority = Counter(r["sablon"] for r in first if not r.get("_bekle") and r["sablon"])
+        top = sorted(majority.items(), key=lambda kv: (-kv[1], kv[0]))
+        top_id = top[0][0] if top else None
+        second = {}
+        jobs = [(r["index"], r["qr"], top_id) for r in waiting]
+        for job, rec in zip(jobs, run(pool, _pass2, jobs)):
+            second[job[0]] = rec
+            tick()
+        return [second[r["index"]] if r.get("_bekle") else r for r in first]
+
     if workers <= 1:
         _init_worker(*initargs)
-        out = []
-        for i in pages:
-            out.append(_process(i))
-            if progress:
-                progress(len(out), total)
-        return out
+        return go(None)
     ctx = get_context("spawn" if sys.platform == "win32" else "fork")
     with ctx.Pool(workers, initializer=_init_worker, initargs=initargs) as pool:
-        if progress is None:
-            return pool.map(_process, pages, chunksize=max(1, total // (workers * 4)))
-        out = []
-        for rec in pool.imap(_process, pages, chunksize=1):  # sıra korunur
-            out.append(rec)
-            progress(len(out), total)
-        return out
+        return go(pool)
 
 
-def resolve_txt_format(records: list[dict], template_path: str | None = None) -> dict:
+def resolve_txt_format(records: list[dict], template_path: str | None = None,
+                       templates_dir: str | None = None) -> dict:
     """TXT düzeni: ilk şablonlu sayfanın şablonundaki txt_format, yoksa varsayılan."""
     from .export import default_txt_format
 
     tpl = None
     for r in records:  # ilk şablonlu sayfanın şablonu TXT düzenini belirler
-        tpl = find_template(r["sablon"]) if r["sablon"] else None
+        tpl = find_template(r["sablon"], templates_dir) if r["sablon"] else None
         if tpl is not None:
             break
     if tpl is None and template_path:

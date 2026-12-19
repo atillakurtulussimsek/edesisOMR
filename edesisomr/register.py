@@ -155,6 +155,24 @@ def align_page(gray: np.ndarray, tpl: Template) -> PageAlignment:
     return PageAlignment(blocks, M, inliers, squares, warnings)
 
 
+def template_fit(gray: np.ndarray, tpl: Template) -> tuple[int, int, float]:
+    """Şablonun köşe karelerinin sayfaya oturma ölçüsü: (bulunan, toplam, ortalama hata px)."""
+    align = align_page(gray, tpl)
+    h, w = gray.shape[:2]
+    found = total = 0
+    errs: list[float] = []
+    for b in tpl.blocks:
+        ba = align.blocks[b.name]
+        for j, k in enumerate(CORNER_KEYS):
+            total += 1
+            if ba.found[j]:
+                found += 1
+                ex, ey = b.expected_corner(k)
+                pred = align.transform @ np.array([ex * w, ey * h, 1.0])
+                errs.append(float(np.hypot(*(ba.corners[j] - pred))))
+    return found, total, (sum(errs) / len(errs) if errs else float("inf"))
+
+
 def warp_block(gray: np.ndarray, corners: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     """Köşe merkezlerini (tl,tr,br,bl) size=(W,H) kanonik dikdörtgene çevirir."""
     W, H = size

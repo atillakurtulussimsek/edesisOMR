@@ -67,7 +67,6 @@ class Job:
     id: str
     name: str  # temizlenmiş PDF adı (uzantısız)
     dir: Path
-    template: str | None
     state: str = "queued"  # queued | running | done | error
     page: int = 0
     total: int = 0
@@ -141,11 +140,11 @@ class JobManager:
         with self.lock:
             return sum(1 for j in self.jobs.values() if j.state in ("queued", "running"))
 
-    def create(self, name: str, template: str | None) -> Job:
+    def create(self, name: str) -> Job:
         jid = uuid.uuid4().hex + secrets.token_hex(4)
         d = self.root / jid
         d.mkdir(mode=0o700)
-        job = Job(id=jid, name=name, dir=d, template=template)
+        job = Job(id=jid, name=name, dir=d)
         with self.lock:
             self.jobs[jid] = job
         return job
@@ -185,14 +184,14 @@ class JobManager:
             if n < 1:
                 raise ValueError("PDF boş")
             job.total = n
-            tpath = str(self.s.templates_dir / f"{job.template}.json") if job.template else None
+            tdir = str(self.s.templates_dir)
 
             def progress(done: int, total: int) -> None:
                 job.page = done
 
-            records = process_pages(str(pdf), list(range(n)), self.s.dpi, tpath,
-                                    self.s.workers, progress=progress)
-            fmt = resolve_txt_format(records, tpath)
+            records = process_pages(str(pdf), list(range(n)), self.s.dpi, None,
+                                    self.s.workers, progress=progress, templates_dir=tdir)
+            fmt = resolve_txt_format(records, None, tdir)
             with pywarnings.catch_warnings():
                 pywarnings.simplefilter("ignore")
                 write_outputs(records, job.dir, list(FORMATS), stem=job.name, txt_format=fmt)
@@ -268,16 +267,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/config")
     def config():
-        return {"sablonlar": list_templates(s.templates_dir), "azami_mb": s.max_upload_mb,
+        return {"azami_mb": s.max_upload_mb,
                 "saklama_dk": s.ttl_minutes}
 
     @app.post("/api/jobs")
-    async def create_job(request: Request, ad: str = "", sablon: str = ""):
+    async def create_job(request: Request, ad: str = ""):
         mgr: JobManager = request.app.state.mgr
         if not ad.lower().endswith(".pdf"):
             raise HTTPException(400, "Yalnızca .pdf uzantılı dosyalar kabul edilir.")
-        if sablon and sablon not in {t["id"] for t in list_templates(s.templates_dir)}:
-            raise HTTPException(400, "Bilinmeyen şablon.")
         limit = s.max_upload_mb * 1024 * 1024
         try:
             declared = int(request.headers.get("content-length", "0"))
@@ -287,7 +284,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(413, f"Dosya çok büyük (azami {s.max_upload_mb} MB).")
         if mgr.pending() >= s.max_pending:
             raise HTTPException(503, "Sunucu meşgul, biraz sonra tekrar deneyin.")
-        job = mgr.create(safe_stem(ad), sablon or None)
+        job = mgr.create(safe_stem(ad))
         path = job.dir / f"{job.name}.pdf"
         size = 0
         head = b""

@@ -21,7 +21,7 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 edesisomr read samples/X.pdf -o out/ --format csv,json,xlsx --workers 4
 edesisomr read samples/X.pdf -o out/ --pages 1-5 --debug        # uyarılı sayfalar için PNG
 edesisomr read samples/X.pdf -o out/ --pages 1-5 --debug-all    # tüm sayfalar için PNG
-edesisomr read samples/X.pdf -o out/ --template templates/aa46cbce0ba7.json  # QR okunmazsa
+edesisomr read samples/X.pdf -o out/ --template templates/aa46cbce0ba7.json  # şablonu elle zorla (yoksa otomatik)
 
 # Kalibrasyon: şablon ızgarasını sayfa üstüne çiz (+ blok yakın planları ve skorlar)
 edesisomr calibrate samples/X.pdf --page 1,3 --template templates/aa46cbce0ba7.json -o out/calibrate
@@ -40,8 +40,8 @@ uv pip install --python .venv/bin/python -e ".[web]"
 edesisomr web --host 127.0.0.1 --port 8090 [--workers 4]
 ```
 
-Tarayıcıda `http://127.0.0.1:8090`. PDF'i sürükleyin veya seçin, şablonu seçin
-(varsayılan: QR koduna göre otomatik), **Oku**. İlerleme (sayfa X/Y) görünür; bitince
+Tarayıcıda `http://127.0.0.1:8090`. PDF'i sürükleyin veya seçin, **Oku**. Şablon seçilmez;
+her sayfa için otomatik tespit edilir (QR, çoğunluk, köşe eşleşmesi; bkz. "Okuma adımları"). İlerleme (sayfa X/Y) görünür; bitince
 özet (sayfa sayısı, uyarılı sayfalar, uyarı listesi, kısa tablo) ve indirme düğmeleri çıkar:
 ana düğme `<pdf adı>.txt`, ayrıca CSV ve XLSX. TXT, `edesisomr read --format txt` ile birebir aynıdır
 (aynı pipeline çağrılır).
@@ -57,7 +57,7 @@ Ortam değişkenleri:
 | `EDESISOMR_WEB_MAX_PENDING` | 20 | Bekleyen+çalışan iş üst sınırı (aşılırsa 503) |
 | `EDESISOMR_WEB_WORKERS` | CPU/2 | İş başına okuma süreci (`--workers` ile de verilir) |
 
-API: `POST /api/jobs?ad=x.pdf&sablon=<id>` (gövde ham PDF) → `202 {id}`;
+API: `POST /api/jobs?ad=x.pdf` (gövde ham PDF) → `202 {id}`;
 `GET /api/jobs/<id>` durum; `GET /api/jobs/<id>/indir/{txt,csv,xlsx}`; `DELETE /api/jobs/<id>`.
 
 Güvenlik notu:
@@ -133,7 +133,15 @@ ileride Go/gocv'ye taşımak veya başka bir okuyucunun çıktısıyla birleşti
 ### Okuma adımları
 
 1. Sayfa 150 dpi gri render edilir.
-2. QR okunur, `templates/<qr>.json` yüklenir. Okunamazsa `--template` kullanılır, uyarı yazılır.
+2. Şablon her sayfa için otomatik seçilir (sıra; yedek yollar sayfaya uyarı yazar):
+   1. QR okunur, `templates/<qr>.json` yüklenir.
+   2. QR okunamadı veya şablonu tanımsızsa: aynı PDF'te QR'ı okunan sayfaların en sık şablonu
+      (`qr:okunamadi→cogunluk`, `qr:tanimsiz(<qr>)→cogunluk`).
+   3. Hiç QR yoksa: `templates/` altındaki her şablonun köşe kareleri denenir, en çok köşe bulunan
+      ve en az hizalama hatalı olan seçilir (`…→kose_eslesme`). Tek şablon varsa o kullanılır.
+   4. Hiçbiri olmazsa sayfa `sablon bulunamadi; sayfa okunmadi` uyarısıyla işaretlenir, diğerleri sürer.
+
+   `--template` verilirse tüm sayfalarda o şablon zorlanır.
 3. Sayfadaki dolu siyah kare adayları bulunur (eşik + kontur; boyut, kare oranı,
    `minAreaRect` doluluğu > 0.85 filtreleri; daire ~0.785 olduğu için dolu baloncuk elenir).
 4. Adaylar şablondaki 16 köşeyle eşleştirilip sayfa geneli benzerlik dönüşümü

@@ -108,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--dpi", type=int, default=150)
     r.add_argument("--debug", action="store_true", help="uyarılı sayfalar için debug PNG")
     r.add_argument("--debug-all", action="store_true", help="tüm sayfalar için debug PNG")
-    r.add_argument("--template", help="QR okunamazsa kullanılacak şablon JSON")
+    r.add_argument("--template", help="şablon JSON'unu tüm sayfalarda zorla (verilmezse otomatik tespit)")
     r.add_argument("--workers", type=int, default=1)
     r.add_argument("--pages", help="ör. 1-5,8 (varsayılan: tümü)")
     r.set_defaults(func=cmd_read)

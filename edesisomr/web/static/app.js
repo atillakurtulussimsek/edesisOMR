@@ -56,7 +56,7 @@
     show("progress", true);
     show("result", false);
     progress("Yükleniyor", "0%", 0);
-    var q = "?ad=" + encodeURIComponent(file.name) + "&sablon=" + encodeURIComponent($("tpl").value);
+    var q = "?ad=" + encodeURIComponent(file.name);
     var x = new XMLHttpRequest();
     x.open("POST", "/api/jobs" + q);
     x.setRequestHeader("Content-Type", "application/pdf");
@@ -148,12 +148,6 @@
 
   fetch("/api/config").then(function (r) { return r.json(); }).then(function (c) {
     maxMb = c.azami_mb;
-    c.sablonlar.forEach(function (t) {
-      var o = document.createElement("option");
-      o.value = t.id;
-      o.textContent = t.ad + " (" + t.id + ")";
-      $("tpl").appendChild(o);
-    });
     $("note").textContent = "Azami dosya boyutu " + maxMb + " MB. Dosyalar " + c.saklama_dk +
       " dakika sonra sunucudan silinir.";
   }).catch(function () { /* varsayılanlarla devam */ });

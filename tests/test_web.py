@@ -48,8 +48,8 @@ def wait_done(c, jid, auth=None, timeout=60):
     raise AssertionError("zaman asimi")
 
 
-def upload(c, data, name="deneme.pdf", sablon="", **kw):
-    return c.post("/api/jobs", params={"ad": name, "sablon": sablon}, content=data,
+def upload(c, data, name="deneme.pdf", **kw):
+    return c.post("/api/jobs", params={"ad": name}, content=data,
                   headers={"content-type": "application/pdf"}, **kw)
 
 
@@ -60,12 +60,20 @@ def test_safe_stem():
     assert safe_stem(".pdf") == "sonuc"
 
 
+def test_sablon_parametresi_yok_sayilir(tmp_path):
+    with make_client(tmp_path) as c:
+        r = c.post("/api/jobs", params={"ad": "x.pdf", "sablon": "yok"}, content=blank_pdf(1),
+                   headers={"content-type": "application/pdf"})
+        assert r.status_code == 202
+        assert wait_done(c, r.json()["id"])["durum"] == "done"
+
+
 def test_akis_sentetik_pdf(tmp_path):
     with make_client(tmp_path) as c:
         assert "Web" not in c.get("/").text and "edesisOMR" in c.get("/").text
-        cfg = c.get("/api/config").json()
-        assert TPL_ID in [t["id"] for t in cfg["sablonlar"]]
-        r = upload(c, blank_pdf(2), "Ornek Form.pdf", sablon=TPL_ID)
+        assert "sablonlar" not in c.get("/api/config").json()
+        assert 'id="tpl"' not in c.get("/").text  # sablon secimi yok
+        r = upload(c, blank_pdf(2), "Ornek Form.pdf")
         assert r.status_code == 202
         jid = r.json()["id"]
         assert len(jid) >= 32
@@ -108,8 +116,6 @@ def test_pdf_olmayan_reddedilir(tmp_path):
         assert upload(c, blank_pdf(), "form.txt").status_code == 400  # uzanti
         assert upload(c, b"MZ\x90\x00 bu pdf degil", "form.pdf").status_code == 400  # imza
         assert upload(c, b"", "form.pdf").status_code == 400
-        assert upload(c, blank_pdf(), "form.pdf", sablon="yok").status_code == 400
-        assert upload(c, blank_pdf(), "form.pdf", sablon="../x").status_code == 400
         assert c.get("/api/jobs/yok").status_code == 404
         assert not any(p.is_dir() and any(p.iterdir()) for p in tmp_path.glob("edesisomr-web-*/*"))
 
