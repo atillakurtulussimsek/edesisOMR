@@ -97,13 +97,25 @@ _LINE_ENDINGS = {"\r\n": "\r\n", "\n": "\n", "crlf": "\r\n", "lf": "\n"}
 
 
 def default_txt_format(tpl=None) -> dict:
-    """Varsayılan TXT düzeni; şablon varsa alan genişlikleri şablondaki sütun sayısıdır."""
+    """Varsayılan TXT düzeni.
+
+    Şablon varsa: hane alanlarının genişliği şablondaki sütun sayısı, cevap aralığı
+    şablondaki choices bloklarının ilk..son sorusudur (soru sayısına göre genel).
+    """
     fmt = json.loads(json.dumps(DEFAULT_TXT_FORMAT))
     if tpl is not None:
+        qs = []
         for b in tpl.blocks:
+            if b.type == "choices":
+                start = b.question_start or 1
+                qs.extend(range(start, start + b.rows))
             for f in fmt["fields"]:
                 if f["field"] == b.name:
                     f["width"] = b.cols
+        if qs:
+            for f in fmt["fields"]:
+                if f["field"] == "cevaplar":
+                    f["first"], f["last"] = min(qs), max(qs)
     return fmt
 
 
@@ -171,8 +183,14 @@ def write_txt(records: list[dict], path: Path, fmt: dict | None = None) -> Path:
     return path
 
 
+def txt_file_name(stem: str, sablon: str, n_groups: int) -> str:
+    """Tek şablonda <stem>.txt; karışık şablonlu PDF'te şablon başına <stem>_<sablon>.txt."""
+    return f"{stem}.txt" if n_groups <= 1 else f"{stem}_{sablon}.txt"
+
+
 def write_outputs(records: list[dict], out_dir: Path, formats: list[str], stem: str = "sonuc",
-                  txt_format: dict | None = None) -> list[Path]:
+                  txt_format: dict | None = None, txt_groups: list[dict] | None = None) -> list[Path]:
+    """txt_groups (pipeline.txt_groups) verilirse TXT grup başına yazılır; yoksa tek dosya, txt_format."""
     out = []
     for fmt in formats:
         p = Path(out_dir) / f"{stem}.{fmt}"
@@ -180,6 +198,10 @@ def write_outputs(records: list[dict], out_dir: Path, formats: list[str], stem: 
             out.append(write_csv(records, p))
         elif fmt == "json":
             out.append(write_json(records, p))
+        elif fmt == "txt" and txt_groups:
+            for g in txt_groups:
+                gp = Path(out_dir) / txt_file_name(stem, g["sablon"], len(txt_groups))
+                out.append(write_txt(g["kayitlar"], gp, g["format"]))
         elif fmt == "txt":
             out.append(write_txt(records, p, txt_format))
         elif fmt == "xlsx":

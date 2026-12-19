@@ -155,14 +155,32 @@ def align_page(gray: np.ndarray, tpl: Template) -> PageAlignment:
     return PageAlignment(blocks, M, inliers, squares, warnings)
 
 
-def template_fit(gray: np.ndarray, tpl: Template) -> tuple[int, int, float]:
-    """Şablonun köşe karelerinin sayfaya oturma ölçüsü: (bulunan, toplam, ortalama hata px)."""
+@dataclass
+class TemplateFit:
+    found: int  # bulunan köşe sayısı
+    total: int  # şablondaki köşe sayısı
+    error: float  # bulunan köşelerin tahmine ortalama uzaklığı (px)
+    block_found: dict[str, int]  # blok -> bulunan köşe (0..4)
+
+    def ratio(self) -> float:
+        return self.found / self.total if self.total else 0.0
+
+    def accepted(self, min_ratio: float = 0.9, min_block: int = 3) -> bool:
+        """Şablon sayfaya oturuyor mu: köşelerin çok büyük kısmı ve her blokta en az min_block köşe."""
+        return (self.total > 0 and self.ratio() >= min_ratio
+                and all(n >= min_block for n in self.block_found.values()))
+
+
+def corner_fit(gray: np.ndarray, tpl: Template) -> TemplateFit:
+    """Şablonun köşe karelerinin sayfaya oturma ölçüsü (blok bazında ayrıntılı)."""
     align = align_page(gray, tpl)
     h, w = gray.shape[:2]
     found = total = 0
     errs: list[float] = []
+    per_block: dict[str, int] = {}
     for b in tpl.blocks:
         ba = align.blocks[b.name]
+        per_block[b.name] = sum(ba.found)
         for j, k in enumerate(CORNER_KEYS):
             total += 1
             if ba.found[j]:
@@ -170,7 +188,13 @@ def template_fit(gray: np.ndarray, tpl: Template) -> tuple[int, int, float]:
                 ex, ey = b.expected_corner(k)
                 pred = align.transform @ np.array([ex * w, ey * h, 1.0])
                 errs.append(float(np.hypot(*(ba.corners[j] - pred))))
-    return found, total, (sum(errs) / len(errs) if errs else float("inf"))
+    return TemplateFit(found, total, (sum(errs) / len(errs) if errs else float("inf")), per_block)
+
+
+def template_fit(gray: np.ndarray, tpl: Template) -> tuple[int, int, float]:
+    """Şablonun köşe karelerinin sayfaya oturma ölçüsü: (bulunan, toplam, ortalama hata px)."""
+    f = corner_fit(gray, tpl)
+    return f.found, f.total, f.error
 
 
 def warp_block(gray: np.ndarray, corners: np.ndarray, size: tuple[int, int]) -> np.ndarray:

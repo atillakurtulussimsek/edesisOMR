@@ -15,14 +15,17 @@ import cv2
 from .analyze import PageResult, analyze_page
 from .debug import draw_block_closeup, draw_page, resize_width
 from .qr import read_qr
-from .register import template_fit, warp_block
+from .register import corner_fit, warp_block
 from .render import page_count, render_page
 from .template import DEFAULT_TEMPLATES_DIR, Template, find_template, load_template
 
 DEBUG_WIDTH = 1400
 
 
-MIN_FIT = 0.5  # köşe eşleşmesiyle şablon seçmek için bulunan/toplam köşe alt sınırı
+# QR'sız sayfada şablon (çoğunluk veya köşe eşleşmesi) ancak köşelerinin bu oranı bulunursa
+# ve her blokta en az MIN_BLOCK_CORNERS köşe varsa kabul edilir. Aksi halde sayfa okunmaz.
+MIN_FIT = 0.9
+MIN_BLOCK_CORNERS = 3
 
 
 @lru_cache(maxsize=32)
@@ -39,18 +42,29 @@ def _qr_problem(qr: str | None) -> str:
     return f"qr:tanimsiz({qr})" if qr else "qr:okunamadi"
 
 
+def no_template_warning(qr: str | None) -> str:
+    """Okunmayan sayfa uyarısı. Web arayüzü bu önekle okunmayan sayfaları tanır."""
+    return f"sablon bulunamadi (qr: {qr or 'okunamadi'}); sayfa okunmadi"
+
+
+def _fits(gray, tpl: Template) -> bool:
+    return corner_fit(gray, tpl).accepted(MIN_FIT, MIN_BLOCK_CORNERS)
+
+
 def _best_fit(gray, templates_dir: str | None) -> Template | None:
-    """Her şablon için köşe karelerini dener; en iyi oturanı döndürür (yoksa None)."""
+    """Her şablonun köşe karelerini dener; köşeleri tam (≈) oturanların en iyisini döndürür.
+
+    Tek şablon olsa bile kontrol yapılır: oturmayan şablonla sayfa okunmaz.
+    """
     best, best_key = None, None
-    ids = _template_ids(templates_dir)
-    for tid in ids:
+    for tid in _template_ids(templates_dir):
         t = _tpl(tid, templates_dir)
         if t is None:
             continue
-        found, total, err = template_fit(gray, t)
-        if len(ids) > 1 and (total == 0 or found < MIN_FIT * total):
+        fit = corner_fit(gray, t)
+        if not fit.accepted(MIN_FIT, MIN_BLOCK_CORNERS):
             continue
-        key = (found, -err)
+        key = (fit.ratio(), -fit.error)
         if best_key is None or key > best_key:
             best, best_key = t, key
     return best
@@ -70,6 +84,7 @@ def page_record(page_no: int, file_name: str, qr: str | None, tpl: Template | No
         "cevaplar": {},
         "uyarilar": list(warnings),
         "sure_sn": round(seconds, 3),
+        "okundu": res is not None,
     }
     if res is None:
         return rec
@@ -133,7 +148,7 @@ def _finish(gray, index: int, qr: str | None, tpl: Template | None, warnings: li
             t0: float) -> dict:
     name = os.path.basename(_W["pdf"])
     if tpl is None:
-        warnings.append("sablon bulunamadi; sayfa okunmadi")
+        warnings.append(no_template_warning(qr))
         return page_record(index + 1, name, qr, None, None, warnings, time.perf_counter() - t0)
     res = analyze_page(gray, tpl)
     rec = page_record(index + 1, name, qr, tpl, res, warnings, time.perf_counter() - t0)
@@ -155,21 +170,24 @@ def _pass1(index: int) -> dict:
         if qt is not None and qt.id != forced.id:
             warnings.append(f"qr sablonu ({qt.id}) --template ({forced.id}) ile farkli; --template kullanildi")
         return _finish(gray, index, qr, forced, warnings, t0)
-    tpl = _tpl(qr, _W["templates_dir"]) if qr else None
-    if tpl is None:
-        return {"_bekle": True, "index": index, "qr": qr}
-    return _finish(gray, index, qr, tpl, [], t0)
+    if qr:
+        # QR okundu: kimlik kesin. Şablonu tanımsızsa başka şablonla tahmin YAPILMAZ.
+        return _finish(gray, index, qr, _tpl(qr, _W["templates_dir"]), [], t0)
+    return {"_bekle": True, "index": index, "qr": qr}
 
 
 def _pass2(job: tuple[int, str | None, str | None]) -> dict:
-    """2. geçiş: QR'dan şablon çıkmayan sayfa; çoğunluk, sonra köşe eşleşmesi."""
+    """2. geçiş: QR'ı okunamayan sayfa; çoğunluk, sonra köşe eşleşmesi.
+
+    İki yolda da şablonun köşeleri sayfada (neredeyse) tam bulunmalıdır; yoksa sayfa okunmaz.
+    """
     index, qr, majority = job
     t0 = time.perf_counter()
     gray = render_page(_W["pdf"], index, _W["dpi"])
     warnings: list[str] = []
     problem = _qr_problem(qr)
     tpl = _tpl(majority, _W["templates_dir"]) if majority else None
-    if tpl is not None:
+    if tpl is not None and _fits(gray, tpl):
         warnings.append(f"{problem}→cogunluk")
     else:
         tpl = _best_fit(gray, _W["templates_dir"])
@@ -231,19 +249,39 @@ def process_pages(pdf: str, pages: list[int], dpi: int = 150, template_path: str
         return go(pool)
 
 
-def resolve_txt_format(records: list[dict], template_path: str | None = None,
-                       templates_dir: str | None = None) -> dict:
-    """TXT düzeni: ilk şablonlu sayfanın şablonundaki txt_format, yoksa varsayılan."""
+def _txt_format_of(tpl: Template | None) -> dict:
     from .export import default_txt_format
 
-    tpl = None
-    for r in records:  # ilk şablonlu sayfanın şablonu TXT düzenini belirler
-        tpl = find_template(r["sablon"], templates_dir) if r["sablon"] else None
-        if tpl is not None:
-            break
-    if tpl is None and template_path:
-        tpl = load_template(template_path)
     return (tpl.txt_format if tpl and tpl.txt_format else None) or default_txt_format(tpl)
+
+
+def txt_groups(records: list[dict], template_path: str | None = None,
+               templates_dir: str | None = None) -> list[dict]:
+    """TXT dosya grupları: [{"sablon": id, "kayitlar": [...], "format": {...}}].
+
+    - En fazla bir şablon kullanıldıysa tek grup: tüm sayfalar, o şablonun düzeni
+      (okunmayan sayfa boş satır olur; önceki davranış). Dosya: <ad>.txt
+    - Birden fazla şablon varsa şablon başına bir grup, yalnız o şablonun sayfaları
+      (her şablonun satır uzunluğu farklı olabilir). Okunmayan sayfalar TXT'ye girmez;
+      CSV/XLSX/JSON'da uyarıyla yer alır. Dosya: <ad>_<sablon>.txt
+    """
+    forced = load_template(template_path) if template_path else None
+    tpls: dict[str, Template | None] = {}
+    for r in records:
+        sid = r["sablon"]
+        if sid and sid not in tpls:
+            tpls[sid] = forced if forced and forced.id == sid else find_template(sid, templates_dir)
+    if len(tpls) <= 1:
+        tpl = next(iter(tpls.values()), None) or forced
+        return [{"sablon": tpl.id if tpl else "", "kayitlar": list(records), "format": _txt_format_of(tpl)}]
+    return [{"sablon": sid, "kayitlar": [r for r in records if r["sablon"] == sid],
+             "format": _txt_format_of(t)} for sid, t in tpls.items()]
+
+
+def resolve_txt_format(records: list[dict], template_path: str | None = None,
+                       templates_dir: str | None = None) -> dict:
+    """Tek TXT düzeni (ilk şablonlu sayfanın şablonu). Karışık PDF için txt_groups kullanın."""
+    return txt_groups(records, template_path, templates_dir)[0]["format"]
 
 
 def read_pdf(pdf: str, out_dir: str = "out", formats: list[str] | None = None, dpi: int = 150,
@@ -260,8 +298,8 @@ def read_pdf(pdf: str, out_dir: str = "out", formats: list[str] | None = None, d
     dbg = str(out / "debug") if (debug or debug_all) else None
     records = process_pages(pdf, idx, dpi, template_path, workers, dbg, debug_all)
     elapsed = time.perf_counter() - t0
-    txt_format = resolve_txt_format(records, template_path) if "txt" in formats else None
-    written = write_outputs(records, out, formats, stem="sonuc", txt_format=txt_format)
+    groups = txt_groups(records, template_path) if "txt" in formats else None
+    written = write_outputs(records, out, formats, stem="sonuc", txt_groups=groups)
     n_warn = sum(1 for r in records if r["uyarilar"])
     print(f"{len(records)} sayfa {elapsed:.2f} sn ({workers} isci); uyarili sayfa: {n_warn}")
     for f in written:
