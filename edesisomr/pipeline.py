@@ -216,6 +216,23 @@ def auto_failed_warning(info: dict) -> str:
 _W: dict = {}
 
 
+def _mp_context():
+    """İşçi süreç bağlamı.
+
+    Linux'ta 'forkserver': işçiler temiz bir sunucu süreçten çatallanır. Ana süreç (ör. web
+    sunucusu) otomatik tespitte OpenCV/onnxruntime iş parçacıkları başlattıktan sonra düz
+    'fork' ile açılan işçiler kilitlenebiliyordu (futex). Windows'ta 'spawn'.
+    """
+    if sys.platform == "win32":
+        return get_context("spawn")
+    ctx = get_context("forkserver")
+    try:
+        ctx.set_forkserver_preload(["edesisomr.pipeline"])
+    except (AttributeError, ValueError):
+        pass
+    return ctx
+
+
 def _init_worker(pdf: str, dpi: int, forced_path: str | None, debug_dir: str | None,
                  debug_all: bool, templates_dir: str | None = None) -> None:
     cv2.setNumThreads(1)
@@ -372,7 +389,7 @@ def process_pages(pdf: str, pages: list[int], dpi: int = 150, template_path: str
     if workers <= 1:
         _init_worker(*initargs)
         return go(None)
-    ctx = get_context("spawn" if sys.platform == "win32" else "fork")
+    ctx = _mp_context()
     with ctx.Pool(workers, initializer=_init_worker, initargs=initargs) as pool:
         return go(pool)
 

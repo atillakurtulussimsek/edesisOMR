@@ -118,6 +118,8 @@ def cmd_web(args: argparse.Namespace) -> int:
     settings = Settings()
     if args.workers:
         settings.workers = args.workers
+    if args.templates_dir:
+        settings.templates_dir = Path(args.templates_dir)
     if args.host not in ("127.0.0.1", "localhost", "::1") and not settings.password:
         print("UYARI: sunucu dış arayüze açık ve EDESISOMR_WEB_PASSWORD tanımlı değil.", file=sys.stderr)
     uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
@@ -168,6 +170,7 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int, default=8090)
     w.add_argument("--workers", type=int, help="iş başına okuma süreci sayısı (varsayılan: CPU/2)")
+    w.add_argument("--templates-dir", help="şablon klasörü (varsayılan: templates/; otomatikler <klasör>/auto)")
     w.set_defaults(func=cmd_web)
 
     s = sub.add_parser("score", help="cevap anahtarı ile puanla (sonraki aşama)")

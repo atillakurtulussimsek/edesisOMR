@@ -47,7 +47,7 @@ PDF yükle, okunsun, TXT indir. Tek sayfa, harici CDN yok, arayüz Türkçe.
 
 ```bash
 uv pip install --python .venv/bin/python -e ".[web]"
-edesisomr web --host 127.0.0.1 --port 8090 [--workers 4]
+edesisomr web --host 127.0.0.1 --port 8090 [--workers 4] [--templates-dir DIR]
 ```
 
 Tarayıcıda `http://127.0.0.1:8090`. PDF'i sürükleyin veya seçin, **Oku**. Şablon seçilmez;
