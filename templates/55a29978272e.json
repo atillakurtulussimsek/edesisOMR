@@ -1,0 +1,266 @@
+{
+  "id": "55a29978272e",
+  "name": "Turkce 20 soru (TC + Ogrenci No)",
+  "page_size": {
+    "width_mm": 210.0,
+    "height_mm": 297.0
+  },
+  "corner_square_mm": 4.0,
+  "canonical_px_per_mm": 6.0,
+  "notes": "Koordinatlar tarama_047336.pdf (9 sayfa, 600 dpi tarama, 300 dpi render) uzerinden olculdu: kose kare merkezlerinin medyani; bloklarin 9 sayfalik medyan kanonik goruntusunde HoughCircles + dogrusal fit (artik < 0.1 mm). Bicim aa46cbce0ba7 ile aynidir.",
+  "txt_format": {
+    "encoding": "ascii",
+    "line_ending": "\r\n",
+    "blank": " ",
+    "multiple": "*",
+    "doubtful": "?",
+    "fields": [
+      {
+        "field": "ogrenci_no",
+        "width": 11
+      },
+      {
+        "field": "tc",
+        "width": 11
+      },
+      {
+        "field": "cevaplar",
+        "first": 1,
+        "last": 20
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "name": "tc",
+      "type": "digits",
+      "rows": 10,
+      "cols": 11,
+      "labels": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "layout": "col=digit,row=value",
+      "size_mm": [
+        53.03,
+        53.43
+      ],
+      "search_regions": {
+        "tl": [
+          0.0969,
+          0.0369,
+          0.1669,
+          0.0869
+        ],
+        "tr": [
+          0.3493,
+          0.0356,
+          0.4193,
+          0.0856
+        ],
+        "br": [
+          0.3489,
+          0.2158,
+          0.4189,
+          0.2658
+        ],
+        "bl": [
+          0.0965,
+          0.2171,
+          0.1665,
+          0.2671
+        ]
+      },
+      "grid": {
+        "col_x": [
+          0.0941,
+          0.1748,
+          0.2556,
+          0.3364,
+          0.4172,
+          0.498,
+          0.5788,
+          0.6596,
+          0.7404,
+          0.8211,
+          0.9019
+        ],
+        "row_y": [
+          0.1823,
+          0.262,
+          0.3417,
+          0.4214,
+          0.5011,
+          0.5808,
+          0.6605,
+          0.7402,
+          0.8199,
+          0.8996
+        ],
+        "bubble_radius_mm": 1.6
+      }
+    },
+    {
+      "name": "ogrenci_no",
+      "type": "digits",
+      "rows": 10,
+      "cols": 11,
+      "labels": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "layout": "col=digit,row=value",
+      "size_mm": [
+        52.86,
+        53.54
+      ],
+      "search_regions": {
+        "tl": [
+          0.6013,
+          0.0342,
+          0.6713,
+          0.0842
+        ],
+        "tr": [
+          0.8529,
+          0.0326,
+          0.9229,
+          0.0826
+        ],
+        "br": [
+          0.8525,
+          0.2128,
+          0.9225,
+          0.2628
+        ],
+        "bl": [
+          0.6009,
+          0.2144,
+          0.6709,
+          0.2644
+        ]
+      },
+      "grid": {
+        "col_x": [
+          0.0976,
+          0.1782,
+          0.2587,
+          0.3393,
+          0.4199,
+          0.5004,
+          0.581,
+          0.6616,
+          0.7421,
+          0.8227,
+          0.9033
+        ],
+        "row_y": [
+          0.1829,
+          0.2625,
+          0.3422,
+          0.4219,
+          0.5015,
+          0.5812,
+          0.6608,
+          0.7405,
+          0.8201,
+          0.8998
+        ],
+        "bubble_radius_mm": 1.6
+      }
+    },
+    {
+      "name": "turkce",
+      "type": "choices",
+      "rows": 20,
+      "cols": 5,
+      "labels": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "layout": "row=question,col=option",
+      "question_start": 1,
+      "size_mm": [
+        32.67,
+        90.52
+      ],
+      "search_regions": {
+        "tl": [
+          0.0549,
+          0.2713,
+          0.1249,
+          0.3213
+        ],
+        "tr": [
+          0.2104,
+          0.2704,
+          0.2804,
+          0.3204
+        ],
+        "br": [
+          0.209,
+          0.5752,
+          0.279,
+          0.6252
+        ],
+        "bl": [
+          0.0533,
+          0.5761,
+          0.1233,
+          0.6261
+        ]
+      },
+      "grid": {
+        "col_x": [
+          0.3212,
+          0.4509,
+          0.5806,
+          0.7102,
+          0.8399
+        ],
+        "row_y": [
+          0.0544,
+          0.1011,
+          0.1477,
+          0.1944,
+          0.241,
+          0.2877,
+          0.3344,
+          0.381,
+          0.4277,
+          0.4744,
+          0.521,
+          0.5677,
+          0.6144,
+          0.661,
+          0.7077,
+          0.7543,
+          0.801,
+          0.8477,
+          0.8943,
+          0.941
+        ],
+        "bubble_radius_mm": 1.6
+      }
+    }
+  ]
+}

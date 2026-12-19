@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edesisomr"
+version = "0.1.0"
+description = "Taranmış optik formlar için açık kaynak OMR (optik işaret okuma) aracı"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    "PyMuPDF>=1.24",
+    "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+# Opsiyonel başlık OCR'ı: rapidocr_onnxruntime ayrıca --no-deps ile kurulur (README).
+ocr = ["onnxruntime>=1.16", "pyclipper>=1.3", "shapely>=2.0", "pillow>=10", "six", "pyyaml>=6"]
+
+[project.scripts]
+edesisomr = "edesisomr.cli:main"
+
+[tool.setuptools]
+packages = ["edesisomr", "edesisomr.web"]
+
+[tool.setuptools.package-data]
+"edesisomr.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
