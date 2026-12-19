@@ -83,6 +83,10 @@ def test_akis_sentetik_pdf(tmp_path):
         assert j["ozet"]["uyarili_sayfa"] == 2  # bos sayfa: qr/kose uyarilari
         assert len(j["ozet"]["tablo"]) == 2
         assert j["dosyalar"]["txt"] == "Ornek_Form.txt"
+        assert j["dosyalar"]["txt_listesi"] == [{"sablon": "", "ad": "Ornek_Form.txt",
+                                                 "yol": f"/api/jobs/{jid}/indir/txt"}]
+        assert j["ozet"]["okunmayan_sayfa"] == 2
+        assert j["ozet"]["mesajlar"][0].startswith("QR okunamadı ve form tanımlı hiçbir şablona uymadı.")
         t = c.get(f"/api/jobs/{jid}/indir/txt")
         assert t.status_code == 200
         assert "Ornek_Form.txt" in t.headers["content-disposition"]
@@ -109,6 +113,50 @@ def test_txt_cli_ile_ayni(tmp_path):
         assert j["durum"] == "done"
         assert j["ozet"]["sayfa_sayisi"] == 2
         assert c.get(f"/api/jobs/{jid}/indir/txt").content == ref.read_bytes()
+
+
+TARAMA = ROOT / "samples" / "tarama_047336.pdf"
+
+
+def _pages(parts) -> bytes:
+    doc = fitz.open()
+    for src, i in parts:
+        with fitz.open(src) as s:
+            doc.insert_pdf(s, from_page=i, to_page=i)
+    return doc.tobytes()
+
+
+@pytest.mark.skipif(not TARAMA.exists(), reason="ornek PDF yok")
+def test_tanimsiz_sablon_mesaji(tmp_path):
+    import shutil
+
+    tdir = tmp_path / "tpl"
+    tdir.mkdir()
+    shutil.copy(ROOT / "templates" / f"{TPL_ID}.json", tdir)
+    with make_client(tmp_path, templates_dir=tdir) as c:
+        jid = upload(c, _pages([(TARAMA, 0), (TARAMA, 1)]), "t.pdf").json()["id"]
+        j = wait_done(c, jid)
+        o = j["ozet"]
+        assert o["okunmayan_sayfa"] == 2
+        assert o["mesajlar"] == ["Bu formun şablonu tanımlı değil (QR: 55a29978272e). 2 sayfa okunmadı (sayfa 1–2)."]
+        assert all(r["okundu"] is False for r in o["tablo"])
+        assert not any("kose" in w for u in o["uyarilar"] for w in u["uyarilar"])
+
+
+@pytest.mark.skipif(not (TARAMA.exists() and SAMPLE.exists()), reason="ornek PDF yok")
+def test_karisik_sablon_iki_txt(tmp_path):
+    with make_client(tmp_path) as c:
+        jid = upload(c, _pages([(SAMPLE, 0), (TARAMA, 1)]), "k.pdf").json()["id"]
+        j = wait_done(c, jid)
+        assert j["durum"] == "done"
+        lst = j["dosyalar"]["txt_listesi"]
+        assert [t["ad"] for t in lst] == [f"k_{TPL_ID}.txt", "k_55a29978272e.txt"]
+        assert j["dosyalar"]["txt"] is None
+        assert any("2 farklı form şablonu" in m for m in j["ozet"]["mesajlar"])
+        assert len(c.get(lst[0]["yol"]).content) == 77 and len(c.get(lst[1]["yol"]).content) == 44
+        assert c.get(f"/api/jobs/{jid}/indir/txt").status_code == 404
+        assert c.get(f"/api/jobs/{jid}/indir/txt/..%2Fx").status_code == 404
+        assert c.get(f"/api/jobs/{jid}/indir/txt/yok").status_code == 404
 
 
 def test_pdf_olmayan_reddedilir(tmp_path):

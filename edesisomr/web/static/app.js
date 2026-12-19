@@ -105,11 +105,32 @@
     show("result", true);
     $("s-pages").textContent = o.sayfa_sayisi;
     $("s-warn").textContent = o.uyarili_sayfa;
-    ["txt", "csv", "xlsx"].forEach(function (f) {
+    $("s-unread").textContent = o.okunmayan_sayfa || 0;
+    show("s-unread-box", (o.okunmayan_sayfa || 0) > 0);
+
+    var nl = $("notices");
+    nl.textContent = "";
+    (o.mesajlar || []).forEach(function (m) {
+      var li = document.createElement("li");
+      li.textContent = m;
+      nl.appendChild(li);
+    });
+    show("notices", (o.mesajlar || []).length > 0);
+
+    ["csv", "xlsx"].forEach(function (f) {
       $("dl-" + f).href = "/api/jobs/" + j.id + "/indir/" + f;
       $("dl-" + f).setAttribute("download", j.dosyalar[f]);
     });
-    $("dl-txt").textContent = j.dosyalar.txt + " indir";
+    var box = $("dl-box");
+    Array.prototype.slice.call(box.querySelectorAll(".dl-txt")).forEach(function (a) { box.removeChild(a); });
+    (j.dosyalar.txt_listesi || []).slice().reverse().forEach(function (t) {
+      var a = document.createElement("a");
+      a.className = "primary btn dl-txt";
+      a.href = t.yol;
+      a.setAttribute("download", t.ad);
+      a.textContent = t.ad + " indir";
+      box.insertBefore(a, box.firstChild);
+    });
 
     var ul = $("warn-list");
     ul.textContent = "";
@@ -128,7 +149,8 @@
       cell(tr, r.sayfa);
       cell(tr, r.ogrenci_no);
       cell(tr, r.tc, r.tc_gecerli ? "" : "bad");
-      cell(tr, r.cevap);
+      if (r.okundu === false) cell(tr, "okunmadı", "bad");
+      else cell(tr, r.cevap);
       cell(tr, r.uyari || "", r.uyari ? "warn" : "");
       tb.appendChild(tr);
     });

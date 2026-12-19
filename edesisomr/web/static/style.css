@@ -31,6 +31,8 @@ button.primary, .btn.primary { background: var(--accent); color: var(--accent-te
 button:disabled { opacity: .5; cursor: not-allowed; }
 .msg { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--bad); }
 #go { margin-top: 20px; }
+.notices { list-style: none; margin: 0 0 16px; font-weight: 600; }
+.notices li + li { margin-top: 6px; }
 .note { margin: 16px 0 0; color: var(--muted); font-size: .9rem; }
 .bar { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
 #bar-fill { height: 100%; width: 0; background: var(--accent); transition: width .3s; }

@@ -74,6 +74,7 @@ class Job:
     summary: dict | None = None
     created: float = field(default_factory=time.time)
     finished: float | None = None
+    txt_files: list[dict] = field(default_factory=list)  # [{"sablon", "ad"}]; karışık PDF'te >1
 
     def public(self) -> dict:
         d = {"id": self.id, "ad": self.name, "durum": self.state, "sayfa": self.page,
@@ -83,6 +84,12 @@ class Job:
         if self.state == "done":
             d["ozet"] = self.summary
             d["dosyalar"] = {f: f"{self.name}.{f}" for f in FORMATS}
+            if len(self.txt_files) > 1:
+                d["dosyalar"]["txt"] = None  # tek TXT yok; şablon başına ayrı dosya
+            d["dosyalar"]["txt_listesi"] = [
+                {"sablon": t["sablon"], "ad": t["ad"],
+                 "yol": f"/api/jobs/{self.id}/indir/txt" + (f"/{t['sablon']}" if len(self.txt_files) > 1 else "")}
+                for t in self.txt_files]
         return d
 
 
@@ -107,7 +114,37 @@ def list_templates(templates_dir: Path) -> list[dict]:
     return out
 
 
-def _summarize(records: list[dict]) -> dict:
+def _page_ranges(pages: list[int], limit: int = 30) -> str:
+    """[1,2,3,5] -> '1–3, 5' (çok uzunsa kısaltılır)."""
+    parts: list[str] = []
+    for p in sorted(pages):
+        if parts and isinstance(parts[-1], list) and parts[-1][1] == p - 1:
+            parts[-1][1] = p
+        else:
+            parts.append([p, p])
+    text = [f"{a}" if a == b else f"{a}–{b}" for a, b in parts]
+    return ", ".join(text[:limit]) + (", …" if len(text) > limit else "")
+
+
+def _messages(records: list[dict], n_txt: int) -> list[str]:
+    """Kullanıcıya gösterilecek Türkçe uyarı mesajları (okunmayan sayfalar, karışık şablon)."""
+    out = []
+    unread: dict[str, list[int]] = {}
+    for r in records:
+        if not r.get("okundu", True):
+            unread.setdefault(r["qr"], []).append(r["sayfa"])
+    for qr, pages in sorted(unread.items(), key=lambda kv: kv[1][0]):
+        where = f"{len(pages)} sayfa okunmadı (sayfa {_page_ranges(pages)})."
+        if qr:
+            out.append(f"Bu formun şablonu tanımlı değil (QR: {qr}). {where}")
+        else:
+            out.append(f"QR okunamadı ve form tanımlı hiçbir şablona uymadı. {where}")
+    if n_txt > 1:
+        out.append(f"Bu PDF'te {n_txt} farklı form şablonu var. TXT her şablon için ayrı dosyadır.")
+    return out
+
+
+def _summarize(records: list[dict], n_txt: int = 1) -> dict:
     warned = [r for r in records if r["uyarilar"]]
     table = []
     for r in records[:MAX_TABLE_ROWS]:
@@ -116,12 +153,15 @@ def _summarize(records: list[dict]) -> dict:
             "ogrenci_no": r["ogrenci_no"],
             "tc": r["tc"],
             "tc_gecerli": r["tc_gecerli"],
+            "okundu": r.get("okundu", True),
             "cevap": sum(1 for v in r["cevaplar"].values() if v and v not in "*?"),
             "uyari": len(r["uyarilar"]),
         })
     return {
         "sayfa_sayisi": len(records),
         "uyarili_sayfa": len(warned),
+        "okunmayan_sayfa": sum(1 for r in records if not r.get("okundu", True)),
+        "mesajlar": _messages(records, n_txt),
         "uyarilar": [{"sayfa": r["sayfa"], "uyarilar": r["uyarilar"]} for r in warned[:MAX_WARN_PAGES]],
         "tablo": table,
         "tablo_kesildi": len(records) > MAX_TABLE_ROWS,
@@ -173,8 +213,8 @@ class JobManager:
             self.remove(jid)
 
     def _run(self, job: Job) -> None:
-        from ..export import write_outputs
-        from ..pipeline import process_pages, resolve_txt_format
+        from ..export import txt_file_name, write_outputs
+        from ..pipeline import process_pages, txt_groups
         from ..render import page_count
 
         job.state = "running"
@@ -191,11 +231,13 @@ class JobManager:
 
             records = process_pages(str(pdf), list(range(n)), self.s.dpi, None,
                                     self.s.workers, progress=progress, templates_dir=tdir)
-            fmt = resolve_txt_format(records, None, tdir)
+            groups = txt_groups(records, None, tdir)
             with pywarnings.catch_warnings():
                 pywarnings.simplefilter("ignore")
-                write_outputs(records, job.dir, list(FORMATS), stem=job.name, txt_format=fmt)
-            job.summary = _summarize(records)
+                write_outputs(records, job.dir, list(FORMATS), stem=job.name, txt_groups=groups)
+            job.txt_files = [{"sablon": g["sablon"], "ad": txt_file_name(job.name, g["sablon"], len(groups))}
+                             for g in groups]
+            job.summary = _summarize(records, len(groups))
             job.page = n
             job.state = "done"
         except Exception as e:  # noqa: BLE001 - kullanıcıya kısa mesaj, ayrıntı log'a
@@ -324,10 +366,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "Bilinmeyen biçim.")
         if job.state != "done":
             raise HTTPException(409, "Okuma henüz bitmedi.")
+        if fmt == "txt" and len(job.txt_files) > 1:
+            raise HTTPException(404, "Bu PDF'te birden fazla şablon var; TXT'yi şablon başına indirin.")
         path = job.dir / f"{job.name}.{fmt}"
         if not path.is_file():
             raise HTTPException(404, "Dosya bulunamadı.")
         return FileResponse(path, media_type=FORMATS[fmt], filename=f"{job.name}.{fmt}")
+
+    @app.get("/api/jobs/{jid}/indir/txt/{sablon}")
+    def download_txt(request: Request, jid: str, sablon: str):
+        """Karışık şablonlu PDF: şablon başına TXT. Ad yalnızca işin kendi listesinden seçilir."""
+        job = _job(request, jid)
+        if job.state != "done":
+            raise HTTPException(409, "Okuma henüz bitmedi.")
+        match = [t for t in job.txt_files if t["sablon"] == sablon]
+        path = job.dir / match[0]["ad"] if match else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "Dosya bulunamadı.")
+        return FileResponse(path, media_type=FORMATS["txt"], filename=match[0]["ad"])
 
     @app.delete("/api/jobs/{jid}")
     def delete(request: Request, jid: str):

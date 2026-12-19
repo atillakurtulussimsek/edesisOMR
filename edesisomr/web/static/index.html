@@ -32,12 +32,13 @@
 
   <section id="result" class="card" hidden>
     <h2>Sonuç</h2>
+    <ul id="notices" class="msg notices" role="alert" hidden></ul>
     <div class="stats">
       <div><b id="s-pages">0</b><span>sayfa</span></div>
       <div><b id="s-warn">0</b><span>uyarılı sayfa</span></div>
+      <div id="s-unread-box" hidden><b id="s-unread">0</b><span>okunmayan sayfa</span></div>
     </div>
-    <div class="dl">
-      <a id="dl-txt" class="primary btn" href="#" download>sonuc.txt indir</a>
+    <div class="dl" id="dl-box">
       <a id="dl-csv" class="btn" href="#" download>CSV</a>
       <a id="dl-xlsx" class="btn" href="#" download>XLSX</a>
     </div>
