@@ -19,6 +19,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
 web = ["fastapi>=0.110", "uvicorn>=0.29"]
+# Opsiyonel başlık OCR'ı: rapidocr_onnxruntime ayrıca --no-deps ile kurulur (README).
+ocr = ["onnxruntime>=1.16", "pyclipper>=1.3", "shapely>=2.0", "pillow>=10", "six", "pyyaml>=6"]
 
 [project.scripts]
 edesisomr = "edesisomr.cli:main"

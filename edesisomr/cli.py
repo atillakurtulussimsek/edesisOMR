@@ -69,7 +69,39 @@ def cmd_read(args: argparse.Namespace) -> int:
         template_path=args.template,
         workers=args.workers,
         pages=args.pages,
+        templates_dir=args.templates_dir,
+        auto=not args.no_auto,
     )
+
+
+def cmd_autodetect(args: argparse.Namespace) -> int:
+    """Şablonsuz otomatik blok tespiti: şablon JSON'u + önizleme PNG'si yazar."""
+    import json
+
+    from .pipeline import auto_template, draw_auto_preview, print_auto_info
+    from .qr import read_qr
+    from .render import page_count, render_page
+
+    n = page_count(args.pdf)
+    idx = _parse_pages(args.page, n) if args.page else list(range(n))
+    qr = read_qr(render_page(args.pdf, idx[0], args.dpi)) if idx else None
+    info = auto_template(args.pdf, idx, args.dpi, qr, save=False, sample_pages=args.sample)
+    print_auto_info(info)
+    tpl = info.get("sablon")
+    if tpl is None:
+        return 1
+    out = Path(args.output) if args.output else Path(f"{tpl['id']}.json")
+    if out.suffix.lower() != ".json":
+        out = out / f"{tpl['id']}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(tpl, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"  yazildi: {out}")
+    img = draw_auto_preview(args.pdf, info, args.dpi)
+    if img is not None:
+        png = out.with_suffix(".png")
+        cv2.imwrite(str(png), img)
+        print(f"  onizleme: {png}")
+    return 0 if info["ok"] else 1
 
 
 def cmd_web(args: argparse.Namespace) -> int:
@@ -111,7 +143,17 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--template", help="şablon JSON'unu tüm sayfalarda zorla (verilmezse otomatik tespit)")
     r.add_argument("--workers", type=int, default=1)
     r.add_argument("--pages", help="ör. 1-5,8 (varsayılan: tümü)")
+    r.add_argument("--templates-dir", help="şablon klasörü (varsayılan: templates/; otomatikler <klasör>/auto)")
+    r.add_argument("--no-auto", action="store_true", help="şablonu olmayan formda otomatik tespit yapma")
     r.set_defaults(func=cmd_read)
+
+    a = sub.add_parser("autodetect", help="şablonsuz otomatik blok tespiti -> şablon JSON")
+    a.add_argument("pdf")
+    a.add_argument("--page", help="incelenecek sayfalar, ör. 1 veya 1-3 (varsayılan: ilk 3)")
+    a.add_argument("--sample", type=int, default=3, help="en fazla incelenecek sayfa sayısı")
+    a.add_argument("-o", "--output", help="çıktı JSON yolu veya klasör (varsayılan: <id>.json)")
+    a.add_argument("--dpi", type=int, default=150)
+    a.set_defaults(func=cmd_autodetect)
 
     c = sub.add_parser("calibrate", help="şablon ızgarasını görüntü üstüne çiz")
     c.add_argument("pdf")
