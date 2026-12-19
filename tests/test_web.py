@@ -86,7 +86,9 @@ def test_akis_sentetik_pdf(tmp_path):
         assert j["dosyalar"]["txt_listesi"] == [{"sablon": "", "ad": "Ornek_Form.txt",
                                                  "yol": f"/api/jobs/{jid}/indir/txt"}]
         assert j["ozet"]["okunmayan_sayfa"] == 2
-        assert j["ozet"]["mesajlar"][0].startswith("QR okunamadı ve form tanımlı hiçbir şablona uymadı.")
+        assert j["ozet"]["mesajlar"][0].startswith("QR okunamadı ve form tanımlı hiçbir şablona uymadı")
+        assert "otomatik tanıma da başarısız" in j["ozet"]["mesajlar"][0]
+        assert j["otomatik"] == []
         t = c.get(f"/api/jobs/{jid}/indir/txt")
         assert t.status_code == 200
         assert "Ornek_Form.txt" in t.headers["content-disposition"]
@@ -133,7 +135,7 @@ def test_tanimsiz_sablon_mesaji(tmp_path):
     tdir = tmp_path / "tpl"
     tdir.mkdir()
     shutil.copy(ROOT / "templates" / f"{TPL_ID}.json", tdir)
-    with make_client(tmp_path, templates_dir=tdir) as c:
+    with make_client(tmp_path, templates_dir=tdir, auto=False) as c:
         jid = upload(c, _pages([(TARAMA, 0), (TARAMA, 1)]), "t.pdf").json()["id"]
         j = wait_done(c, jid)
         o = j["ozet"]
@@ -141,6 +143,35 @@ def test_tanimsiz_sablon_mesaji(tmp_path):
         assert o["mesajlar"] == ["Bu formun şablonu tanımlı değil (QR: 55a29978272e). 2 sayfa okunmadı (sayfa 1–2)."]
         assert all(r["okundu"] is False for r in o["tablo"])
         assert not any("kose" in w for u in o["uyarilar"] for w in u["uyarilar"])
+
+
+@pytest.mark.skipif(not TARAMA.exists(), reason="ornek PDF yok")
+def test_otomatik_sablon_bilgi_ve_onizleme(tmp_path, monkeypatch):
+    monkeypatch.setenv("EDESISOMR_OCR", "none")
+    from edesisomr import ocr
+
+    ocr.backend.cache_clear()
+    tdir = tmp_path / "tpl"
+    tdir.mkdir()
+    pdf = _pages([(TARAMA, 0), (TARAMA, 1), (TARAMA, 2)])
+    with make_client(tmp_path, templates_dir=tdir) as c:
+        jid = upload(c, pdf, "t.pdf").json()["id"]
+        j = wait_done(c, jid)
+        assert j["durum"] == "done"
+        assert j["ozet"]["okunmayan_sayfa"] == 0
+        (a,) = j["otomatik"]
+        assert a["id"] == "55a29978272e" and a["blok"] == 3 and a["soru"] == 20
+        assert a["dersler"] == [{"ad": "Ders 1", "ilk": 1, "son": 20}]
+        r = c.get(a["onizleme"])
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+        assert c.get(f"/api/jobs/{jid}/onizleme/5").status_code == 404
+        assert (tdir / "auto" / "55a29978272e.json").is_file()
+        # ikinci yükleme: kayıtlı (onaylanmamış) otomatik şablon kullanılır, bilgi mesajı çıkar
+        jid2 = upload(c, pdf, "t2.pdf").json()["id"]
+        j2 = wait_done(c, jid2)
+        assert j2["otomatik"] == []
+        assert any("onaylanmamış şablon" in m for m in j2["ozet"]["mesajlar"])
+    ocr.backend.cache_clear()
 
 
 @pytest.mark.skipif(not (TARAMA.exists() and SAMPLE.exists()), reason="ornek PDF yok")

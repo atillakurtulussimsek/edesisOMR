@@ -100,7 +100,7 @@ def test_bilinmeyen_qr_kimligi(tmp_path, monkeypatch):
 
     pipeline_read_qr = pipeline.read_qr
     monkeypatch.setattr(pipeline, "read_qr", fake_qr)
-    recs = process_pages(pdf, [0, 1, 2], templates_dir=_templates_dir(tmp_path, True))
+    recs = process_pages(pdf, [0, 1, 2], templates_dir=_templates_dir(tmp_path, True), auto=False)
     # QR okundu ama tanımsız: çoğunluk/köşe eşleşmesiyle tahmin edilmez, sayfa okunmaz (#8)
     assert [r["sablon"] for r in recs] == [TPL_ID, "", TPL_ID]
     assert recs[1]["qr"] == "zzzz" and recs[1]["okundu"] is False

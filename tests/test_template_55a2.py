@@ -99,7 +99,7 @@ def test_tarama_okunur(tmp_path):
 
 @needs_tarama
 def test_tanimsiz_qr_sayfa_okunmaz(tmp_path):
-    recs = process_pages(str(TARAMA), [0, 1], templates_dir=_tdir(tmp_path, [OLD_ID]))
+    recs = process_pages(str(TARAMA), [0, 1], templates_dir=_tdir(tmp_path, [OLD_ID]), auto=False)
     for r in recs:
         assert r["qr"] == NEW_ID and r["sablon"] == "" and r["okundu"] is False
         assert r["uyarilar"] == [f"sablon bulunamadi (qr: {NEW_ID}); sayfa okunmadi"]
@@ -109,7 +109,7 @@ def test_tanimsiz_qr_sayfa_okunmaz(tmp_path):
 @needs_tarama
 def test_qr_okunamaz_tek_yanlis_sablon_kabul_edilmez(tmp_path):
     pdf = _pdf_masked_qr(tmp_path / "m.pdf", TARAMA, 1)
-    rec = process_pages(pdf, [0], templates_dir=_tdir(tmp_path, [OLD_ID]))[0]
+    rec = process_pages(pdf, [0], templates_dir=_tdir(tmp_path, [OLD_ID]), auto=False)[0]
     assert rec["sablon"] == "" and rec["okundu"] is False
     assert rec["uyarilar"] == ["sablon bulunamadi (qr: okunamadi); sayfa okunmadi"]
 
