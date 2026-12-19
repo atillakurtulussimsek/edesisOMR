@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>edesisOMR</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>edesisOMR</h1>
+    <p class="sub">Taranmış optik formları (PDF) oku, sabit genişlikli TXT olarak indir.</p>
+  </header>
+
+  <section id="upload" class="card">
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="PDF seç">
+      <strong id="drop-title">PDF dosyasını buraya bırakın</strong>
+      <span id="drop-sub">veya seçmek için tıklayın</span>
+      <input id="file" type="file" accept=".pdf,application/pdf" hidden>
+    </div>
+    <div class="row">
+      <label for="tpl">Şablon</label>
+      <select id="tpl"><option value="">Otomatik (QR koduna göre)</option></select>
+    </div>
+    <p id="msg" class="msg" role="alert" hidden></p>
+    <button id="go" class="primary" disabled>Oku</button>
+    <p class="note" id="note"></p>
+  </section>
+
+  <section id="progress" class="card" hidden>
+    <h2 id="p-title">Hazırlanıyor</h2>
+    <div class="bar"><div id="bar-fill"></div></div>
+    <p id="p-text" class="note"></p>
+  </section>
+
+  <section id="result" class="card" hidden>
+    <h2>Sonuç</h2>
+    <div class="stats">
+      <div><b id="s-pages">0</b><span>sayfa</span></div>
+      <div><b id="s-warn">0</b><span>uyarılı sayfa</span></div>
+    </div>
+    <div class="dl">
+      <a id="dl-txt" class="primary btn" href="#" download>sonuc.txt indir</a>
+      <a id="dl-csv" class="btn" href="#" download>CSV</a>
+      <a id="dl-xlsx" class="btn" href="#" download>XLSX</a>
+    </div>
+
+    <details id="warn-box">
+      <summary>Uyarılar</summary>
+      <ul id="warn-list"></ul>
+    </details>
+
+    <h3>Sonuç tablosu</h3>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Sayfa</th><th>Öğrenci No</th><th>TC Kimlik No</th><th>İşaretli soru</th><th>Uyarı</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="cut" class="note" hidden></p>
+    <button id="again">Yeni dosya yükle</button>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

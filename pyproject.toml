@@ -17,13 +17,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx>=0.27"]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.scripts]
 edesisomr = "edesisomr.cli:main"
 
 [tool.setuptools]
-packages = ["edesisomr"]
+packages = ["edesisomr", "edesisomr.web"]
+
+[tool.setuptools.package-data]
+"edesisomr.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

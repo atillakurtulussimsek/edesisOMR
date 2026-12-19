@@ -72,6 +72,26 @@ def cmd_read(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_web(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        from .web.app import Settings, create_app
+    except ImportError:
+        print("Web arayüzü için: pip install -e .[web]", file=sys.stderr)
+        return 1
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    settings = Settings()
+    if args.workers:
+        settings.workers = args.workers
+    if args.host not in ("127.0.0.1", "localhost", "::1") and not settings.password:
+        print("UYARI: sunucu dış arayüze açık ve EDESISOMR_WEB_PASSWORD tanımlı değil.", file=sys.stderr)
+    uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def cmd_score(args: argparse.Namespace) -> int:
     print("score komutu henuz uygulanmadi (sonraki asama).", file=sys.stderr)
     return 2
@@ -101,6 +121,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--dpi", type=int, default=150)
     c.add_argument("--width", type=int, default=1400)
     c.set_defaults(func=cmd_calibrate)
+
+    w = sub.add_parser("web", help="web arayüzünü başlat (pip install -e .[web])")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8090)
+    w.add_argument("--workers", type=int, help="iş başına okuma süreci sayısı (varsayılan: CPU/2)")
+    w.set_defaults(func=cmd_web)
 
     s = sub.add_parser("score", help="cevap anahtarı ile puanla (sonraki aşama)")
     s.add_argument("--answers", required=True)

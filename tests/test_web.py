@@ -1,0 +1,164 @@
+"""Web arayüzü testleri (FastAPI TestClient)."""
+
+import time
+from pathlib import Path
+
+import pymupdf as fitz
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from edesisomr.pipeline import process_pages, resolve_txt_format  # noqa: E402
+from edesisomr.export import write_txt  # noqa: E402
+from edesisomr.web.app import Settings, create_app, safe_stem  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLE = ROOT / "samples" / "SC45426121909570.pdf"
+TPL_ID = "aa46cbce0ba7"
+
+
+def blank_pdf(n=2) -> bytes:
+    doc = fitz.open()
+    for _ in range(n):
+        doc.new_page(width=595, height=842)
+    return doc.tobytes()
+
+
+def sample_pdf(pages=2) -> bytes:
+    src = fitz.open(SAMPLE)
+    src.select(list(range(pages)))
+    return src.tobytes()
+
+
+def make_client(tmp_path, **kw):
+    kw.setdefault("workers", 1)
+    kw.setdefault("tmp_root", tmp_path)
+    return TestClient(create_app(Settings(**kw)))
+
+
+def wait_done(c, jid, auth=None, timeout=60):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        j = c.get(f"/api/jobs/{jid}", auth=auth).json()
+        if j["durum"] in ("done", "error"):
+            return j
+        time.sleep(0.1)
+    raise AssertionError("zaman asimi")
+
+
+def upload(c, data, name="deneme.pdf", sablon="", **kw):
+    return c.post("/api/jobs", params={"ad": name, "sablon": sablon}, content=data,
+                  headers={"content-type": "application/pdf"}, **kw)
+
+
+def test_safe_stem():
+    assert safe_stem("SC45426121909570.pdf") == "SC45426121909570"
+    assert safe_stem("../../etc/pass wd.PDF") == "pass_wd"
+    assert safe_stem("C:\\x\\y.pdf") == "y"
+    assert safe_stem(".pdf") == "sonuc"
+
+
+def test_akis_sentetik_pdf(tmp_path):
+    with make_client(tmp_path) as c:
+        assert "Web" not in c.get("/").text and "edesisOMR" in c.get("/").text
+        cfg = c.get("/api/config").json()
+        assert TPL_ID in [t["id"] for t in cfg["sablonlar"]]
+        r = upload(c, blank_pdf(2), "Ornek Form.pdf", sablon=TPL_ID)
+        assert r.status_code == 202
+        jid = r.json()["id"]
+        assert len(jid) >= 32
+        j = wait_done(c, jid)
+        assert j["durum"] == "done", j
+        assert j["ozet"]["sayfa_sayisi"] == 2
+        assert j["ozet"]["uyarili_sayfa"] == 2  # bos sayfa: qr/kose uyarilari
+        assert len(j["ozet"]["tablo"]) == 2
+        assert j["dosyalar"]["txt"] == "Ornek_Form.txt"
+        t = c.get(f"/api/jobs/{jid}/indir/txt")
+        assert t.status_code == 200
+        assert "Ornek_Form.txt" in t.headers["content-disposition"]
+        lines = t.content.split(b"\r\n")
+        assert len(lines) == 3 and lines[2] == b"" and all(len(x) == 75 for x in lines[:2])
+        assert c.get(f"/api/jobs/{jid}/indir/csv").content.startswith(b"\xef\xbb\xbfsayfa")
+        assert c.get(f"/api/jobs/{jid}/indir/xlsx").content[:2] == b"PK"
+        assert c.get(f"/api/jobs/{jid}/indir/exe").status_code == 404
+        assert c.delete(f"/api/jobs/{jid}").status_code == 200
+        assert c.get(f"/api/jobs/{jid}").status_code == 404
+
+
+@pytest.mark.skipif(not SAMPLE.exists(), reason="ornek PDF yok")
+def test_txt_cli_ile_ayni(tmp_path):
+    data = sample_pdf(2)
+    pdf = tmp_path / "ilk2.pdf"
+    pdf.write_bytes(data)
+    recs = process_pages(str(pdf), [0, 1])
+    ref = tmp_path / "ref.txt"
+    write_txt(recs, ref, resolve_txt_format(recs))
+    with make_client(tmp_path) as c:
+        jid = upload(c, data, "ilk2.pdf").json()["id"]
+        j = wait_done(c, jid)
+        assert j["durum"] == "done"
+        assert j["ozet"]["sayfa_sayisi"] == 2
+        assert c.get(f"/api/jobs/{jid}/indir/txt").content == ref.read_bytes()
+
+
+def test_pdf_olmayan_reddedilir(tmp_path):
+    with make_client(tmp_path) as c:
+        assert upload(c, blank_pdf(), "form.txt").status_code == 400  # uzanti
+        assert upload(c, b"MZ\x90\x00 bu pdf degil", "form.pdf").status_code == 400  # imza
+        assert upload(c, b"", "form.pdf").status_code == 400
+        assert upload(c, blank_pdf(), "form.pdf", sablon="yok").status_code == 400
+        assert upload(c, blank_pdf(), "form.pdf", sablon="../x").status_code == 400
+        assert c.get("/api/jobs/yok").status_code == 404
+        assert not any(p.is_dir() and any(p.iterdir()) for p in tmp_path.glob("edesisomr-web-*/*"))
+
+
+def test_bozuk_pdf_hata_durumu(tmp_path):
+    with make_client(tmp_path) as c:
+        r = upload(c, b"%PDF-1.4\nbozuk icerik", "bozuk.pdf")
+        assert r.status_code == 202
+        j = wait_done(c, r.json()["id"])
+        assert j["durum"] == "error" and "hata" in j
+        assert c.get(f"/api/jobs/{r.json()['id']}/indir/txt").status_code == 409
+
+
+def test_boyut_siniri(tmp_path):
+    big = blank_pdf(1) + b"0" * (1024 * 1024 + 10)
+    with make_client(tmp_path, max_upload_mb=1) as c:
+        assert upload(c, big).status_code == 413
+        assert upload(c, blank_pdf(1)).status_code == 202
+
+
+def test_parola(tmp_path):
+    with make_client(tmp_path, password="gizli") as c:
+        assert c.get("/").status_code == 401
+        assert c.get("/api/config").status_code == 401
+        assert upload(c, blank_pdf(1)).status_code == 401
+        assert c.get("/api/config", auth=("x", "yanlis")).status_code == 401
+        assert c.get("/api/config", auth=("x", "gizli")).status_code == 200
+        r = upload(c, blank_pdf(1), auth=("x", "gizli"))
+        assert r.status_code == 202
+        jid = r.json()["id"]
+        assert c.get(f"/api/jobs/{jid}").status_code == 401
+        assert wait_done(c, jid, auth=("x", "gizli"))["durum"] == "done"
+
+
+def test_sure_dolunca_silinir(tmp_path):
+    with make_client(tmp_path, ttl_minutes=1) as c:
+        jid = upload(c, blank_pdf(1)).json()["id"]
+        wait_done(c, jid)
+        mgr = c.app.state.mgr
+        d = mgr.jobs[jid].dir
+        assert d.exists()
+        mgr.cleanup()
+        assert d.exists()  # sure dolmadi
+        mgr.jobs[jid].finished -= 61
+        mgr.cleanup()
+        assert not d.exists()
+        assert c.get(f"/api/jobs/{jid}").status_code == 404
+
+
+def test_bekleyen_is_siniri(tmp_path):
+    with make_client(tmp_path, max_pending=0) as c:
+        assert upload(c, blank_pdf(1)).status_code == 503

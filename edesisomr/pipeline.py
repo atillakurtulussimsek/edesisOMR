@@ -127,14 +127,42 @@ def _process(index: int) -> dict:
 
 
 def process_pages(pdf: str, pages: list[int], dpi: int = 150, template_path: str | None = None,
-                  workers: int = 1, debug_dir: str | None = None, debug_all: bool = False) -> list[dict]:
+                  workers: int = 1, debug_dir: str | None = None, debug_all: bool = False,
+                  progress=None) -> list[dict]:
+    """Sayfaları işler. progress(biten, toplam) verilirse her sayfadan sonra çağrılır."""
     initargs = (pdf, dpi, template_path, debug_dir, debug_all)
+    total = len(pages)
     if workers <= 1:
         _init_worker(*initargs)
-        return [_process(i) for i in pages]
+        out = []
+        for i in pages:
+            out.append(_process(i))
+            if progress:
+                progress(len(out), total)
+        return out
     ctx = get_context("spawn" if sys.platform == "win32" else "fork")
     with ctx.Pool(workers, initializer=_init_worker, initargs=initargs) as pool:
-        return pool.map(_process, pages, chunksize=max(1, len(pages) // (workers * 4)))
+        if progress is None:
+            return pool.map(_process, pages, chunksize=max(1, total // (workers * 4)))
+        out = []
+        for rec in pool.imap(_process, pages, chunksize=1):  # sıra korunur
+            out.append(rec)
+            progress(len(out), total)
+        return out
+
+
+def resolve_txt_format(records: list[dict], template_path: str | None = None) -> dict:
+    """TXT düzeni: ilk şablonlu sayfanın şablonundaki txt_format, yoksa varsayılan."""
+    from .export import default_txt_format
+
+    tpl = None
+    for r in records:  # ilk şablonlu sayfanın şablonu TXT düzenini belirler
+        tpl = find_template(r["sablon"]) if r["sablon"] else None
+        if tpl is not None:
+            break
+    if tpl is None and template_path:
+        tpl = load_template(template_path)
+    return (tpl.txt_format if tpl and tpl.txt_format else None) or default_txt_format(tpl)
 
 
 def read_pdf(pdf: str, out_dir: str = "out", formats: list[str] | None = None, dpi: int = 150,
@@ -151,18 +179,7 @@ def read_pdf(pdf: str, out_dir: str = "out", formats: list[str] | None = None, d
     dbg = str(out / "debug") if (debug or debug_all) else None
     records = process_pages(pdf, idx, dpi, template_path, workers, dbg, debug_all)
     elapsed = time.perf_counter() - t0
-    txt_format = None
-    if "txt" in formats:
-        from .export import default_txt_format
-
-        tpl = None
-        for r in records:  # ilk şablonlu sayfanın şablonu TXT düzenini belirler
-            tpl = find_template(r["sablon"]) if r["sablon"] else None
-            if tpl is not None:
-                break
-        if tpl is None and template_path:
-            tpl = load_template(template_path)
-        txt_format = (tpl.txt_format if tpl and tpl.txt_format else None) or default_txt_format(tpl)
+    txt_format = resolve_txt_format(records, template_path) if "txt" in formats else None
     written = write_outputs(records, out, formats, stem="sonuc", txt_format=txt_format)
     n_warn = sum(1 for r in records if r["uyarilar"])
     print(f"{len(records)} sayfa {elapsed:.2f} sn ({workers} isci); uyarili sayfa: {n_warn}")
