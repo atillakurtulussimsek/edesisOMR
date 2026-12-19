@@ -31,6 +31,44 @@ edesisomr calibrate samples/X.pdf --page 1,3 --template templates/aa46cbce0ba7.j
 Cevap: `A`–`E`; boş `""`; çoklu `*`; şüpheli `?`. CSV UTF-8 BOM'ludur.
 JSON her grup için ham skor, normalize skor, durum ve köşe bilgisini içerir.
 
+## Web arayüzü
+
+PDF yükle, okunsun, TXT indir. Tek sayfa, harici CDN yok, arayüz Türkçe.
+
+```bash
+uv pip install --python .venv/bin/python -e ".[web]"
+edesisomr web --host 127.0.0.1 --port 8090 [--workers 4]
+```
+
+Tarayıcıda `http://127.0.0.1:8090`. PDF'i sürükleyin veya seçin, şablonu seçin
+(varsayılan: QR koduna göre otomatik), **Oku**. İlerleme (sayfa X/Y) görünür; bitince
+özet (sayfa sayısı, uyarılı sayfalar, uyarı listesi, kısa tablo) ve indirme düğmeleri çıkar:
+ana düğme `<pdf adı>.txt`, ayrıca CSV ve XLSX. TXT, `edesisomr read --format txt` ile birebir aynıdır
+(aynı pipeline çağrılır).
+
+Ortam değişkenleri:
+
+| Değişken | Varsayılan | Anlamı |
+|---|---|---|
+| `EDESISOMR_WEB_PASSWORD` | yok | Tanımlıysa HTTP Basic Auth zorunlu (kullanıcı adı önemsiz, parola bu) |
+| `EDESISOMR_WEB_MAX_MB` | 200 | Azami PDF boyutu (MB) |
+| `EDESISOMR_WEB_TTL_MIN` | 60 | İş bittikten sonra dosyaların silinme süresi (dk) |
+| `EDESISOMR_WEB_MAX_JOBS` | 2 | Aynı anda çalışan iş sayısı |
+| `EDESISOMR_WEB_MAX_PENDING` | 20 | Bekleyen+çalışan iş üst sınırı (aşılırsa 503) |
+| `EDESISOMR_WEB_WORKERS` | CPU/2 | İş başına okuma süreci (`--workers` ile de verilir) |
+
+API: `POST /api/jobs?ad=x.pdf&sablon=<id>` (gövde ham PDF) → `202 {id}`;
+`GET /api/jobs/<id>` durum; `GET /api/jobs/<id>/indir/{txt,csv,xlsx}`; `DELETE /api/jobs/<id>`.
+
+Güvenlik notu:
+- Varsayılan host `127.0.0.1`. Dış arayüze açacaksanız mutlaka `EDESISOMR_WEB_PASSWORD` tanımlayın
+  ve TLS sonlandıran bir ters vekil (reverse proxy) arkasında çalıştırın; Basic Auth parolayı şifresiz gönderir.
+  Parola yoksa açılışta uyarı loglanır.
+- Yalnızca PDF kabul edilir (`.pdf` uzantısı + `%PDF` imzası), boyut sınırı yükleme sırasında uygulanır.
+- Dosyalar sunucuya özel geçici klasördedir (0700), iş bitince kaynak PDF silinir, sonuçlar
+  süre sonunda silinir; kalıcı saklama yoktur. Sunucu kapanınca tüm geçici klasör silinir.
+- İş kimlikleri rastgeledir (uuid4 + 4 bayt). Kullanıcı yönetimi, kota ve hız sınırı yoktur.
+
 ## TXT formatı (`--format txt` → `sonuc.txt`)
 
 Sabit genişlik: sayfa başına bir satır, ayraç ve başlık yok, tüm satırlar aynı uzunlukta
@@ -84,6 +122,7 @@ edesisomr/
   export.py     CSV / JSON / XLSX / TXT                                  [I/O]
   debug.py      çizimler
   cli.py        komut satırı
+  web/          FastAPI web arayüzü (app.py + static/)
 templates/      form şablonları (dosya adı = QR kimliği)
 tests/          birim testleri + fixtures/
 ```
