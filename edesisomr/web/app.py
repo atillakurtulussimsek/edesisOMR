@@ -60,6 +60,8 @@ class Settings:
     templates_dir: Path = DEFAULT_TEMPLATES_DIR
     tmp_root: Path | None = None
     dpi: int = 150
+    # Şablonu olmayan form için otomatik tespit (EDESISOMR_WEB_AUTO=0 ile kapatılır)
+    auto: bool = field(default_factory=lambda: os.environ.get("EDESISOMR_WEB_AUTO", "1") != "0")
 
 
 @dataclass
@@ -75,6 +77,7 @@ class Job:
     created: float = field(default_factory=time.time)
     finished: float | None = None
     txt_files: list[dict] = field(default_factory=list)  # [{"sablon", "ad"}]; karışık PDF'te >1
+    auto: list[dict] = field(default_factory=list)  # bu işte üretilen otomatik şablonlar
 
     def public(self) -> dict:
         d = {"id": self.id, "ad": self.name, "durum": self.state, "sayfa": self.page,
@@ -90,6 +93,10 @@ class Job:
                 {"sablon": t["sablon"], "ad": t["ad"],
                  "yol": f"/api/jobs/{self.id}/indir/txt" + (f"/{t['sablon']}" if len(self.txt_files) > 1 else "")}
                 for t in self.txt_files]
+            d["otomatik"] = [
+                {k: a[k] for k in ("id", "blok", "soru", "dersler", "guven", "uyarilar")}
+                | {"onizleme": f"/api/jobs/{self.id}/onizleme/{i}" if a.get("png") else None}
+                for i, a in enumerate(self.auto)]
         return d
 
 
@@ -126,25 +133,38 @@ def _page_ranges(pages: list[int], limit: int = 30) -> str:
     return ", ".join(text[:limit]) + (", …" if len(text) > limit else "")
 
 
-def _messages(records: list[dict], n_txt: int) -> list[str]:
-    """Kullanıcıya gösterilecek Türkçe uyarı mesajları (okunmayan sayfalar, karışık şablon)."""
+def _messages(records: list[dict], n_txt: int, auto: list[dict] | None = None) -> list[str]:
+    """Kullanıcıya gösterilecek Türkçe uyarı mesajları (okunmayan sayfalar, karışık şablon,
+    otomatik tespit)."""
     out = []
     unread: dict[str, list[int]] = {}
+    failed = {a["qr"]: a for a in (auto or []) if not a["ok"]}
     for r in records:
         if not r.get("okundu", True):
             unread.setdefault(r["qr"], []).append(r["sayfa"])
     for qr, pages in sorted(unread.items(), key=lambda kv: kv[1][0]):
         where = f"{len(pages)} sayfa okunmadı (sayfa {_page_ranges(pages)})."
-        if qr:
+        why = (failed[qr]["neden"] or "bilinmeyen neden") if qr in failed else ""
+        if qr in failed and qr:
+            out.append(f"Bu formun şablonu tanımlı değil (QR: {qr}) ve otomatik tanınamadı ({why}). {where}")
+        elif qr in failed:
+            out.append(f"QR okunamadı ve form tanımlı hiçbir şablona uymadı; otomatik tanıma da "
+                       f"başarısız ({why}). {where}")
+        elif qr:
             out.append(f"Bu formun şablonu tanımlı değil (QR: {qr}). {where}")
         else:
             out.append(f"QR okunamadı ve form tanımlı hiçbir şablona uymadı. {where}")
+    new = {a["id"] for a in (auto or []) if a["ok"]}
+    old_auto = sorted({r["sablon"] for r in records if r.get("sablon_durumu") == "auto"} - new)
+    for sid in old_auto:
+        out.append(f"Otomatik tanınmış, henüz onaylanmamış şablon kullanıldı ({sid}). "
+                   "Izgarayı kontrol edip onaylayın.")
     if n_txt > 1:
         out.append(f"Bu PDF'te {n_txt} farklı form şablonu var. TXT her şablon için ayrı dosyadır.")
     return out
 
 
-def _summarize(records: list[dict], n_txt: int = 1) -> dict:
+def _summarize(records: list[dict], n_txt: int = 1, auto: list[dict] | None = None) -> dict:
     warned = [r for r in records if r["uyarilar"]]
     table = []
     for r in records[:MAX_TABLE_ROWS]:
@@ -161,7 +181,7 @@ def _summarize(records: list[dict], n_txt: int = 1) -> dict:
         "sayfa_sayisi": len(records),
         "uyarili_sayfa": len(warned),
         "okunmayan_sayfa": sum(1 for r in records if not r.get("okundu", True)),
-        "mesajlar": _messages(records, n_txt),
+        "mesajlar": _messages(records, n_txt, auto),
         "uyarilar": [{"sayfa": r["sayfa"], "uyarilar": r["uyarilar"]} for r in warned[:MAX_WARN_PAGES]],
         "tablo": table,
         "tablo_kesildi": len(records) > MAX_TABLE_ROWS,
@@ -229,15 +249,31 @@ class JobManager:
             def progress(done: int, total: int) -> None:
                 job.page = done
 
+            infos: list[dict] = []
             records = process_pages(str(pdf), list(range(n)), self.s.dpi, None,
-                                    self.s.workers, progress=progress, templates_dir=tdir)
+                                    self.s.workers, progress=progress, templates_dir=tdir,
+                                    auto=self.s.auto, auto_info=infos)
+            for i, info in enumerate(infos):
+                if info["ok"]:
+                    try:  # önizleme: tespit edilen ızgara ilk incelenen sayfa üstünde
+                        import cv2
+
+                        from ..pipeline import draw_auto_preview
+
+                        img = draw_auto_preview(str(pdf), info, self.s.dpi, width=1000)
+                        if img is not None:
+                            info["png"] = f"onizleme_{i}.png"
+                            cv2.imwrite(str(job.dir / info["png"]), img)
+                    except Exception:  # noqa: BLE001 - önizleme opsiyonel
+                        log.exception("onizleme cizilemedi")
+                    job.auto.append(info)
             groups = txt_groups(records, None, tdir)
             with pywarnings.catch_warnings():
                 pywarnings.simplefilter("ignore")
                 write_outputs(records, job.dir, list(FORMATS), stem=job.name, txt_groups=groups)
             job.txt_files = [{"sablon": g["sablon"], "ad": txt_file_name(job.name, g["sablon"], len(groups))}
                              for g in groups]
-            job.summary = _summarize(records, len(groups))
+            job.summary = _summarize(records, len(groups), infos)
             job.page = n
             job.state = "done"
         except Exception as e:  # noqa: BLE001 - kullanıcıya kısa mesaj, ayrıntı log'a
@@ -384,6 +420,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if path is None or not path.is_file():
             raise HTTPException(404, "Dosya bulunamadı.")
         return FileResponse(path, media_type=FORMATS["txt"], filename=match[0]["ad"])
+
+    @app.get("/api/jobs/{jid}/onizleme/{n}")
+    def preview(request: Request, jid: str, n: int):
+        """Otomatik tanınan formun ızgara önizlemesi (PNG, iş klasöründen)."""
+        job = _job(request, jid)
+        if job.state != "done" or not (0 <= n < len(job.auto)) or not job.auto[n].get("png"):
+            raise HTTPException(404, "Önizleme yok.")
+        path = job.dir / job.auto[n]["png"]
+        if not path.is_file():
+            raise HTTPException(404, "Önizleme yok.")
+        return FileResponse(path, media_type="image/png")
 
     @app.delete("/api/jobs/{jid}")
     def delete(request: Request, jid: str):

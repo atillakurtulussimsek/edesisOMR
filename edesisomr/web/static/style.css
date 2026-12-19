@@ -53,4 +53,8 @@ th { position: sticky; top: 0; background: var(--card); }
 td.bad { color: var(--bad); }
 td.warn { color: var(--warn); font-weight: 600; }
 #again { margin-top: 16px; }
+.auto { margin: 0 0 16px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; }
+.auto p { margin: 0 0 8px; }
+.auto p.w { color: var(--muted); font-size: .9rem; }
+.auto img { display: block; width: 100%; max-width: 520px; height: auto; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 [hidden] { display: none !important; }

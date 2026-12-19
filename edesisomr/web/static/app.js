@@ -117,6 +117,37 @@
     });
     show("notices", (o.mesajlar || []).length > 0);
 
+    // Otomatik tanınan yeni form(lar): bilgi + ızgara önizlemesi
+    var ab = $("auto-box");
+    ab.textContent = "";
+    (j.otomatik || []).forEach(function (a) {
+      var box = document.createElement("div");
+      box.className = "auto";
+      var p = document.createElement("p");
+      var ders = (a.dersler || []).map(function (d) { return d.ad + " " + d.ilk + "–" + d.son; }).join(", ");
+      p.textContent = "Yeni form tanındı: " + a.blok + " blok, " + a.soru + " soru (dersler: " +
+        (ders || "-") + "). Lütfen ızgarayı kontrol edin.";
+      box.appendChild(p);
+      var w = document.createElement("p");
+      w.className = "w";
+      w.textContent = "Şablon: " + a.id + " (otomatik, güven " + Math.round(a.guven * 100) + "%)" +
+        ((a.uyarilar || []).length ? " · " + a.uyarilar.join("; ") : "");
+      box.appendChild(w);
+      if (a.onizleme) {
+        var link = document.createElement("a");
+        link.href = a.onizleme;
+        link.target = "_blank";
+        link.rel = "noopener";
+        var img = document.createElement("img");
+        img.src = a.onizleme;
+        img.alt = "Tespit edilen ızgara (ilk sayfa)";
+        link.appendChild(img);
+        box.appendChild(link);
+      }
+      ab.appendChild(box);
+    });
+    show("auto-box", (j.otomatik || []).length > 0);
+
     ["csv", "xlsx"].forEach(function (f) {
       $("dl-" + f).href = "/api/jobs/" + j.id + "/indir/" + f;
       $("dl-" + f).setAttribute("download", j.dosyalar[f]);
